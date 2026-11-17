@@ -151,3 +151,49 @@ type TaskGroupTests() =
 
             equals ran.Count (threads * perThread)
         }
+
+    [<Test>]
+    member _.``a second task's foreign cancellation is reported even after the group is already cancelled by an earlier failure``
+        ()
+        =
+        task {
+            use group = new TaskGroup()
+            group.Run(fun _ -> task { failwith "first failure" })
+
+            let sw = Diagnostics.Stopwatch.StartNew()
+
+            while not group.Token.IsCancellationRequested && sw.Elapsed < TimeSpan.FromSeconds 5. do
+                do! Task.Delay(5)
+
+            isTrue group.Token.IsCancellationRequested
+
+            use foreignCts = new CancellationTokenSource()
+            foreignCts.Cancel()
+            group.Run(fun _ -> task { foreignCts.Token.ThrowIfCancellationRequested() })
+
+            let ex = Assert.ThrowsAsync<AggregateException>(fun () -> group.WaitAll())
+            equals ex.InnerExceptions.Count 2
+        }
+
+    [<Test>]
+    member _.``WaitAll observes a task added via Run while it is already awaiting earlier ones``() =
+        task {
+            use group = new TaskGroup()
+            let firstTcs = TaskCompletionSource<unit>()
+            group.Run(fun _ -> firstTcs.Task :> Task)
+
+            let waitTask = group.WaitAll() // snapshots `tasks`, then keeps re-snapshotting until stable
+
+            let lateTcs = TaskCompletionSource<unit>()
+            group.Run(fun _ -> lateTcs.Task :> Task)
+
+            firstTcs.SetResult()
+            do! Task.Delay(200) // give WaitAll every chance to finish without the late task
+
+            // lateTcs is deliberately still unset, so the late task is provably still pending --
+            // WaitAll must therefore still be pending too.
+            isFalse waitTask.IsCompleted
+
+            lateTcs.SetResult()
+            do! waitTask
+        }

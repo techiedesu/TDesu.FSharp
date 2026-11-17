@@ -38,6 +38,12 @@ type TaskGroup private (cts: System.Threading.CancellationTokenSource) =
     /// <summary>
     /// Add a task to the group. On failure, all other tasks are cancelled.
     /// </summary>
+    /// <remarks>
+    /// Only a cancellation raised through the group's own <see cref="Token"/> is treated as quiet;
+    /// one raised through any other token — a foreign deadline, a token the callback closed over
+    /// itself — is reported like any other failure, the same attribution
+    /// <see cref="M:TDesu.FSharp.Resilience.Retry.withBackoff"/> uses for its own token.
+    /// </remarks>
     /// <param name="f">Async function receiving the group's CancellationToken.</param>
     member _.Run(f: System.Threading.CancellationToken -> Task) =
         let t =
@@ -45,7 +51,8 @@ type TaskGroup private (cts: System.Threading.CancellationTokenSource) =
                 try
                     do! f token
                 with
-                | :? OperationCanceledException when cts.IsCancellationRequested -> ()
+                | :? OperationCanceledException as oce when oce.CancellationToken = token && cts.IsCancellationRequested ->
+                    ()
                 | ex ->
                     errors.Add(ex)
 
@@ -60,12 +67,28 @@ type TaskGroup private (cts: System.Threading.CancellationTokenSource) =
     /// <summary>
     /// Wait for all tasks to complete. Throws <see cref="AggregateException"/> if any failed.
     /// </summary>
+    /// <remarks>
+    /// Also waits for a task added via <see cref="Run"/> while this call is already awaiting
+    /// earlier ones — it re-snapshots the task set after each round and keeps awaiting until a
+    /// round adds nothing new, instead of awaiting a single snapshot taken when <c>WaitAll</c> was
+    /// first called. This matches the dynamic fan-out a Go <c>errgroup</c> supports (<c>Wait</c>
+    /// there is counter-based, not a point-in-time snapshot), which this type's own summary already
+    /// compares itself to.
+    /// </remarks>
     member _.WaitAll() : Task =
         task {
-            try
-                do! Task.WhenAll(tasks)
-            with _ ->
-                ()
+            let mutable snapshot = tasks.ToArray()
+            let mutable previousCount = -1
+
+            while snapshot.Length <> previousCount do
+                previousCount <- snapshot.Length
+
+                try
+                    do! Task.WhenAll(snapshot)
+                with _ ->
+                    ()
+
+                snapshot <- tasks.ToArray()
 
             if not errors.IsEmpty then
                 raise (AggregateException(errors.ToArray()))
