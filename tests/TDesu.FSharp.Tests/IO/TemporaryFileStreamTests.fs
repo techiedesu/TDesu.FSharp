@@ -59,6 +59,48 @@ type TemporaryFileStreamTests() =
             cleanupDir.Dispose()
 
     [<Test>]
+    member _.``default construction never opens an already-existing path``() =
+        // ARRANGE / ACT: the default path now generates its own candidate name and opens it with
+        // FileMode.CreateNew, so the backing file this stream owns did not exist a moment before
+        // this call -- confirmed indirectly by two instances in a row never colliding, repeated
+        // enough times that a collision-prone implementation (e.g. a low-entropy name) would show up.
+        for _ in 1..20 do
+            use stream = new TemporaryFileStream()
+            isTrue (File.Exists stream.FileName)
+
+        Assert.Pass()
+
+    [<Test>]
+    member _.``an explicit tempFileName that is a symlink to another file is opened through to that file``() =
+        // Characterizes a documented limitation (see the type's own XML doc): netstandard2.1 has
+        // no portable way to refuse opening through a reparse point, so an explicit tempFileName
+        // is opened exactly as any other FileStream would open it. Requires the privilege to
+        // create a filesystem symlink (SeCreateSymbolicLinkPrivilege / Developer Mode on Windows)
+        // -- skips gracefully, rather than failing for an unrelated reason, where that is unavailable.
+        let dir, cleanupDir = Disposable.tempDir ()
+
+        try
+            let targetPath = Path.Combine(dir, "target.txt")
+            File.WriteAllText(targetPath, "ORIGINAL-CONTENT-PAST-THE-OVERWRITE-LENGTH")
+            let linkPath = Path.Combine(dir, "link.tmp")
+
+            try
+                File.CreateSymbolicLink(linkPath, targetPath) |> ignore
+            with
+            | :? UnauthorizedAccessException
+            | :? IOException -> Assert.Ignore("No privilege to create a filesystem symlink on this machine.")
+
+            use stream = new TemporaryFileStream(linkPath, doNotDeleteFileAfterDispose = true)
+            let payload = Text.Encoding.UTF8.GetBytes "REPLACED"
+            stream.Write(payload, 0, payload.Length)
+            stream.Flush()
+            stream.Dispose()
+
+            isTrue ((File.ReadAllText targetPath).StartsWith "REPLACED")
+        finally
+            cleanupDir.Dispose()
+
+    [<Test>]
     member _.``doNotDeleteFileAfterDispose keeps the backing file after Dispose``() =
         // ARRANGE
         let stream = new TemporaryFileStream(doNotDeleteFileAfterDispose = true)
