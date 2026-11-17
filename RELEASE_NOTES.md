@@ -1,4 +1,4 @@
-## Unreleased
+## 3.0.1
 
 ### Fixed
 - `PeriodicTimer.start`/`startCounted`: a cancellation raised through a token other than the
