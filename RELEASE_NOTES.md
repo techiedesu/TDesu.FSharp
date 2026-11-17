@@ -1,3 +1,37 @@
+## Unreleased
+
+### Fixed
+- `PeriodicTimer.start`/`startCounted`: a cancellation raised through a token other than the
+  loop's own is reported via `onError`, like every other failure, instead of being swallowed
+  unconditionally — `startImmediate`/`run` already did this. A negative `interval` is now
+  rejected; zero still runs the loop as fast as the scheduler allows.
+- `Stream.copyUpTo` rejects a negative `maxBytes` instead of reporting `Ok` after a zero-length
+  read that a negative budget produces.
+- `Memoize.create`/`withTtl`: concurrent first-time (or, for `withTtl`, concurrent expired) callers
+  of the same key now share one execution of `f`, the same guarantee `createAsync`/`withTtlAsync`
+  already gave via `SingleFlight`. Routes through `Lazy<'T>` stored in the dictionary; a cache hit
+  still allocates nothing.
+- `TaskGroup.Run` now matches the exception's own `CancellationToken` against the group's token
+  (not just whether the group happens to be cancelled already) before treating a cancellation as
+  its own, so a second task's unrelated cancellation is no longer dropped once an earlier failure
+  has already cancelled the group.
+- `TaskGroup.WaitAll` now also waits for a task added via `Run` while it is already awaiting
+  earlier ones, instead of only the snapshot taken when it was first called.
+- `Bytes.constantTimeEquals` now delegates to
+  `System.Security.Cryptography.CryptographicOperations.FixedTimeEquals`. A null array is treated
+  as empty instead of throwing.
+- `TemporaryFileStream`'s default (no explicit path) constructor now creates its backing file
+  atomically (`FileMode.CreateNew` against a self-generated candidate name) instead of
+  `Path.GetTempFileName()` followed by a separate reopen.
+
+### Docs
+- `Task.runSynchronously`/`getResult`: documented that blocking from a thread with a captured
+  `SynchronizationContext` can deadlock, since `ConfigureAwait(false)` at the call site cannot
+  change how the awaited task's own continuation resumes.
+- `TemporaryFileStream`: documented that an explicit `tempFileName` is opened exactly as any other
+  `FileStream` would open it, including following a symlink/reparse point — `netstandard2.1` has no
+  portable way to refuse that.
+
 ## 3.0.0
 
 A full review of the library, every finding reproduced against 2.2.0 before it was fixed and
