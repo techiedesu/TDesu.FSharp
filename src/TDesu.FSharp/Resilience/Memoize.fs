@@ -44,19 +44,35 @@ module Memoize =
         =
         (cache :> ICollection<KeyValuePair<'TKey, 'TEntry>>).Remove(entry) |> ignore
 
+    /// <summary>
     /// Memoizes a function. Cached forever (or until process restart).
+    /// </summary>
+    /// <remarks>
+    /// Concurrent calls for a key that is not cached yet share one execution of <paramref name="f"/>:
+    /// each caller races to store its own fresh <see cref="System.Lazy{T}"/> via
+    /// <c>ConcurrentDictionary.GetOrAdd</c>'s non-factory overload (safe exactly because no factory
+    /// delegate is invoked by that overload itself — every candidate <c>Lazy</c> is cheap to
+    /// construct, and only the one that wins the atomic add ever has <c>.Value</c> read), and every
+    /// caller — winner and losers alike — then reads <c>.Value</c> off whichever one actually got
+    /// stored, which runs <paramref name="f"/> at most once
+    /// (<c>LazyThreadSafetyMode.ExecutionAndPublication</c>). A cache hit still does not allocate:
+    /// reading an already-computed <c>Lazy&lt;'T&gt;.Value</c> is a volatile field read, no different
+    /// in kind from the plain dictionary read this replaced.
+    /// </remarks>
     /// <param name="f">Function whose results are cached by input key.</param>
     let create (f: 'TKey -> 'TValue) =
-        let cache = ConcurrentDictionary<'TKey, 'TValue>()
-        let factory = Func<'TKey, 'TValue>(f)
+        let cache = ConcurrentDictionary<'TKey, Lazy<'TValue>>()
 
         fun key ->
-            let mutable v = Unchecked.defaultof<'TValue>
+            let mutable existing = Unchecked.defaultof<Lazy<'TValue>>
 
-            if cache.TryGetValue(key, &v) then
-                v
+            if cache.TryGetValue(key, &existing) then
+                existing.Value
             else
-                cache.GetOrAdd(key, factory)
+                let candidate =
+                    Lazy<'TValue>((fun () -> f key), LazyThreadSafetyMode.ExecutionAndPublication)
+
+                (cache.GetOrAdd(key, candidate)).Value
 
     /// Memoizes an async function. Cached forever.
     /// Concurrent calls for a key that is not cached yet share one execution of f
@@ -88,31 +104,49 @@ module Memoize =
                         }
                 )
 
+    /// <summary>
     /// Memoizes a function with time-to-live. Expired entries are recomputed.
     /// Stale entries are periodically cleaned up to prevent unbounded memory growth.
+    /// </summary>
+    /// <remarks>
+    /// Concurrent calls for a key that is missing or expired share one execution of
+    /// <paramref name="f"/>, the same <see cref="System.Lazy{T}"/>-in-the-dictionary technique as
+    /// <see cref="create"/>: a miss races <c>GetOrAdd</c>'s non-factory overload, an expired entry
+    /// races <c>TryUpdate</c>'s compare-and-swap against the exact stale instance observed (retried
+    /// on failure — another caller already replaced it, so the freshly-stored entry is re-read from
+    /// the top). Only the caller whose candidate actually wins either race counts the recompute
+    /// against the periodic cleanup cadence.
+    /// </remarks>
     /// <param name="ttl">Duration before a cached entry expires.</param>
     /// <param name="f">Function whose results are cached by input key.</param>
     let withTtl (ttl: TimeSpan) (f: 'TKey -> 'TValue) =
-        let cache = ConcurrentDictionary<'TKey, struct ('TValue * int64)>()
+        let cache = ConcurrentDictionary<'TKey, Lazy<struct ('TValue * int64)>>()
         let ttlStopwatchTicks = stopwatchTicksOf ttl
         let mutable misses = 0L
 
-        fun key ->
-            match cache.TryGetValue key with
-            | true, struct (v, ts) when Stopwatch.GetTimestamp() - ts < ttlStopwatchTicks -> v
-            | _ ->
-                // The clock is read only after f has run, so f's own duration is never charged
-                // against the TTL — a factory slower than the TTL would otherwise never cache.
-                let v = f key
-                let nowTicks = Stopwatch.GetTimestamp()
-                cache[key] <- struct (v, nowTicks)
-                let n = Interlocked.Increment(&misses)
+        let newEntry key =
+            Lazy<struct ('TValue * int64)>(
+                (fun () ->
+                    // The clock is read only after f has run, so f's own duration is never charged
+                    // against the TTL — a factory slower than the TTL would otherwise never cache.
+                    struct (f key, Stopwatch.GetTimestamp())
+                ),
+                LazyThreadSafetyMode.ExecutionAndPublication
+            )
 
-                if n % 1000L = 0L then
-                    let cleanupNow = Stopwatch.GetTimestamp()
+        let cleanup () =
+            let n = Interlocked.Increment(&misses)
 
-                    for kvp in cache do
-                        let struct (_, ts) = kvp.Value
+            if n % 1000L = 0L then
+                let cleanupNow = Stopwatch.GetTimestamp()
+
+                for kvp in cache do
+                    let entry = kvp.Value
+
+                    // Skip an entry whose own factory has not finished yet rather than force it:
+                    // it cannot be expired before it has even produced its first timestamp.
+                    if entry.IsValueCreated then
+                        let struct (_, ts) = entry.Value
 
                         if cleanupNow - ts >= ttlStopwatchTicks then
                             // Conditional on the exact entry observed: a concurrent refresh of this
@@ -120,7 +154,36 @@ module Memoize =
                             // value in place instead of being undone by the sweep.
                             removeIfUnchanged cache kvp
 
+        let rec get key =
+            let mutable existing = Unchecked.defaultof<Lazy<struct ('TValue * int64)>>
+
+            if cache.TryGetValue(key, &existing) then
+                let struct (v, ts) = existing.Value
+
+                if Stopwatch.GetTimestamp() - ts < ttlStopwatchTicks then
+                    v
+                else
+                    let candidate = newEntry key
+
+                    if cache.TryUpdate(key, candidate, existing) then
+                        let struct (v2, _) = candidate.Value
+                        cleanup ()
+                        v2
+                    else
+                        // Someone else already refreshed (or is refreshing) this key; re-read
+                        // rather than racing a second replacement against theirs.
+                        get key
+            else
+                let candidate = newEntry key
+                let winner = cache.GetOrAdd(key, candidate)
+                let struct (v, _) = winner.Value
+
+                if obj.ReferenceEquals(winner, candidate) then
+                    cleanup ()
+
                 v
+
+        get
 
     /// Memoizes an async function with time-to-live.
     /// Concurrent calls for a key that is missing or expired share one execution of f, as in

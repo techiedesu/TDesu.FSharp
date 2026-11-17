@@ -635,6 +635,64 @@ type MemoizeTests() =
         equals (cached 2) 4
         equals callCount 2
 
+    [<Test>]
+    member _.``create runs its factory once for many concurrent first-time callers of the same key``() =
+        let mutable invocations = 0
+        let threadCount = 16
+
+        let cached =
+            Memoize.create (fun (_: int) ->
+                Interlocked.Increment(&invocations) |> ignore
+                Thread.Sleep 15 // widen the window well past an uncontended lookup
+                42
+            )
+
+        use startGate = new ManualResetEventSlim(false)
+
+        let threads = [
+            for _ in 1..threadCount ->
+                Threading.Thread(fun () ->
+                    startGate.Wait()
+                    cached 1 |> ignore
+                )
+        ]
+
+        threads |> List.iter (fun t -> t.Start())
+        startGate.Set()
+        threads |> List.iter (fun t -> t.Join())
+
+        equals invocations 1
+
+    [<Test>]
+    member _.``withTtl runs its factory once for many concurrent callers racing a missing or expired key``() =
+        let mutable invocations = 0
+        let threadCount = 16
+
+        let cached =
+            Memoize.withTtl
+                (TimeSpan.FromMinutes 1.)
+                (fun (_: int) ->
+                    Interlocked.Increment(&invocations) |> ignore
+                    Thread.Sleep 15
+                    42
+                )
+
+        use startGate = new ManualResetEventSlim(false)
+
+        let threads = [
+            for _ in 1..threadCount ->
+                Threading.Thread(fun () ->
+                    startGate.Wait()
+                    cached 1 |> ignore
+                )
+        ]
+
+        threads |> List.iter (fun t -> t.Start())
+        startGate.Set()
+        threads |> List.iter (fun t -> t.Join())
+
+        equals invocations 1
+
 [<TestFixture>]
 type SagaTests() =
 
