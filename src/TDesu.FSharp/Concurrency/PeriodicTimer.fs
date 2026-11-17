@@ -9,7 +9,9 @@ open System.Threading.Tasks
 [<RequireQualifiedAccess>]
 module PeriodicTimer =
     /// Starts a background loop that runs action every interval.
-    /// <param name="interval">The delay between each tick.</param>
+    /// <exception cref="System.ArgumentException">When <paramref name="interval"/> is negative.</exception>
+    /// <param name="interval">The delay between each tick. Zero runs the loop as fast as the
+    /// scheduler allows (via Task.Yield instead of Task.Delay); negative is rejected.</param>
     /// <param name="action">The async action to execute on each tick.</param>
     /// <param name="ct">The cancellation token to stop the loop.</param>
     /// <param name="onError">Handler invoked when the action throws a non-cancellation exception.</param>
@@ -19,6 +21,9 @@ module PeriodicTimer =
         (ct: Threading.CancellationToken)
         (onError: exn -> unit)
         =
+        if interval.Ticks < 0L then
+            invalidArg (nameof interval) $"Must not be negative, got %A{interval}"
+
         let t =
             task {
                 while not ct.IsCancellationRequested do
@@ -30,7 +35,7 @@ module PeriodicTimer =
 
                         do! action ()
                     with
-                    | :? OperationCanceledException -> ()
+                    | :? OperationCanceledException when ct.IsCancellationRequested -> ()
                     | ex ->
                         try
                             onError ex
@@ -42,7 +47,9 @@ module PeriodicTimer =
 
     /// Like start, but action receives a counter (0-based) for each attempt — advanced whether
     /// or not the attempt throws, so it never repeats an index.
-    /// <param name="interval">The delay between each tick.</param>
+    /// <exception cref="System.ArgumentException">When <paramref name="interval"/> is negative.</exception>
+    /// <param name="interval">The delay between each tick. Zero runs the loop as fast as the
+    /// scheduler allows (via Task.Yield instead of Task.Delay); negative is rejected.</param>
     /// <param name="action">The async action to execute, receiving the current tick index.</param>
     /// <param name="ct">The cancellation token to stop the loop.</param>
     /// <param name="onError">Handler invoked when the action throws a non-cancellation exception.</param>
@@ -52,6 +59,9 @@ module PeriodicTimer =
         (ct: Threading.CancellationToken)
         (onError: exn -> unit)
         =
+        if interval.Ticks < 0L then
+            invalidArg (nameof interval) $"Must not be negative, got %A{interval}"
+
         let mutable tick = 0
 
         let t =
@@ -67,7 +77,7 @@ module PeriodicTimer =
                         tick <- tick + 1
                         do! action current
                     with
-                    | :? OperationCanceledException -> ()
+                    | :? OperationCanceledException when ct.IsCancellationRequested -> ()
                     | ex ->
                         try
                             onError ex

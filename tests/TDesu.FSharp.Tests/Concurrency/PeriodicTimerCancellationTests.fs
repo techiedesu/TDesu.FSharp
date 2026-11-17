@@ -4,6 +4,7 @@ open System
 open System.Threading
 open System.Threading.Tasks
 open NUnit.Framework
+open TDesu.FSharp.Operators
 open TDesu.FSharp.Tasks
 open TDesu.FSharp.Concurrency
 
@@ -159,6 +160,55 @@ type PeriodicTimerCancellationTests() =
 
             isTrue completed
         }
+
+    [<Test>]
+    member _.``start reports a cancellation raised through a token other than its own via onError``() =
+        task {
+            use cts = new CancellationTokenSource() // the loop's own token: never cancelled here
+            use foreignCts = new CancellationTokenSource()
+            foreignCts.Cancel()
+
+            let mutable ticks = 0
+            let errors = ResizeArray<exn>()
+
+            let action () =
+                task {
+                    ticks <- ticks + 1
+                    foreignCts.Token.ThrowIfCancellationRequested()
+                    return ()
+                }
+
+            let _ =
+                PeriodicTimer.start (TimeSpan.FromMilliseconds 5.) action cts.Token (fun ex -> errors.Add ex)
+
+            let! reached = Task.waitUntil (TimeSpan.FromSeconds 2.) (fun () -> ticks >= 5)
+            cts.Cancel()
+
+            isTrue reached
+            isTrue (errors.Count > 0)
+        }
+
+    [<Test>]
+    member _.``start rejects a negative interval``() =
+        %Assert.Throws<ArgumentException>(fun () ->
+            PeriodicTimer.start
+                (TimeSpan.FromMilliseconds -1.)
+                (fun () -> task { return () })
+                CancellationToken.None
+                ignore
+            |> ignore
+        )
+
+    [<Test>]
+    member _.``startCounted rejects a negative interval``() =
+        %Assert.Throws<ArgumentException>(fun () ->
+            PeriodicTimer.startCounted
+                (TimeSpan.FromMilliseconds -1.)
+                (fun (_: int) -> task { return () })
+                CancellationToken.None
+                ignore
+            |> ignore
+        )
 
 [<TestFixture>]
 type PeriodicTimerStartImmediateTests() =
