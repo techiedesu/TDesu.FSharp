@@ -18,8 +18,8 @@
 - `TaskGroup.WaitAll` now also waits for a task added via `Run` while it is already awaiting
   earlier ones, instead of only the snapshot taken when it was first called.
 - `Bytes.constantTimeEquals` now delegates to
-  `System.Security.Cryptography.CryptographicOperations.FixedTimeEquals`. A null array is treated
-  as empty instead of throwing.
+  `System.Security.Cryptography.CryptographicOperations.FixedTimeEquals`. A null array is equal to
+  nothing (not even another null or an empty array) instead of throwing.
 - `TemporaryFileStream`'s default (no explicit path) constructor now creates its backing file
   atomically (`FileMode.CreateNew` against a self-generated candidate name) instead of
   `Path.GetTempFileName()` followed by a separate reopen.

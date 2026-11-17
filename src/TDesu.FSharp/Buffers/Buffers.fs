@@ -144,14 +144,16 @@ module Bytes =
     /// Delegates to <see cref="System.Security.Cryptography.CryptographicOperations.FixedTimeEquals"/>,
     /// which carries <c>[MethodImplOptions.NoOptimization]</c> specifically to stop the JIT from
     /// reintroducing input-dependent timing through a future optimization or vectorization pass —
-    /// a guarantee a hand-written loop in this module cannot give itself. A null array is treated
-    /// as empty (<c>ReadOnlySpan</c>'s own documented behavior for a null backing array), not a
-    /// null-reference error.
+    /// a guarantee a hand-written loop in this module cannot give itself. A null array is equal
+    /// to nothing, not even another null or an empty array: a missing secret must never compare
+    /// equal to an empty one.
     /// </remarks>
     /// <param name="a">The first byte array.</param>
     /// <param name="b">The second byte array.</param>
     let constantTimeEquals (a: byte[]) (b: byte[]) =
-        System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+        not (isNull a)
+        && not (isNull b)
+        && System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
             ReadOnlySpan<byte>(a),
             ReadOnlySpan<byte>(b)
         )

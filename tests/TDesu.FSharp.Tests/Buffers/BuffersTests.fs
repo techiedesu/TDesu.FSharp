@@ -22,6 +22,12 @@ type BytesTests() =
         isFalse (Bytes.constantTimeEquals [| 1uy |] [| 1uy; 2uy |])
 
     [<Test>]
+    member _.``constantTimeEquals never treats a null array as equal``() =
+        isFalse (Bytes.constantTimeEquals null [||])
+        isFalse (Bytes.constantTimeEquals [||] null)
+        isFalse (Bytes.constantTimeEquals null null)
+
+    [<Test>]
     member _.``constantTimeEquals matches CryptographicOperations.FixedTimeEquals for equal, unequal, and differently-sized inputs``
         ()
         =
@@ -40,11 +46,6 @@ type BytesTests() =
                 )
 
             equals (Bytes.constantTimeEquals a b) expected
-
-    [<Test>]
-    member _.``constantTimeEquals treats a null array as empty, like ReadOnlySpan does, instead of throwing``() =
-        isTrue (Bytes.constantTimeEquals null null)
-        isFalse (Bytes.constantTimeEquals null [| 1uy |])
 
     [<Test>]
     member _.``xor throws ArgumentException when lengths differ, instead of silently truncating``() =
