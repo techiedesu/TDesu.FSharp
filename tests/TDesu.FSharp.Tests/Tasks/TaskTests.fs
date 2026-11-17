@@ -1,5 +1,6 @@
 namespace TDesu.FSharp.Tests
 
+open System
 open System.Threading.Tasks
 open NUnit.Framework
 open TDesu.FSharp.Tasks
@@ -9,6 +10,15 @@ open TDesu.FSharp.Tasks
 /// generic replacement.
 type private TypedCancellation(token: System.Threading.CancellationToken) =
     inherit System.OperationCanceledException(token)
+
+/// A single-threaded, queue-based SynchronizationContext: Post enqueues instead of running
+/// inline, the way a UI message loop or classic ASP.NET request context would. Nothing here pumps
+/// the queue -- used only to reproduce the captured-context scenario runSynchronously's own doc
+/// now warns about.
+type private QueueingSyncContext() =
+    inherit Threading.SynchronizationContext()
+    let queue = new Collections.Concurrent.BlockingCollection<unit -> unit>()
+    override _.Post(d, state) = queue.Add(fun () -> d.Invoke(state))
 
 [<TestFixture>]
 type TaskTests() =
@@ -43,6 +53,41 @@ type TaskTests() =
 
         Assert.Throws<TaskCanceledException>(fun () -> Task.runSynchronously t)
         |> ignore
+
+    [<Test>]
+    member _.``runSynchronously needs the calling thread to pump a SynchronizationContext the awaited task captured``
+        ()
+        =
+        // Pins the documented limitation on runSynchronously/getResult: ConfigureAwait(false) on
+        // this call controls only how it resumes, not how the awaited task's own continuation
+        // resumes. A background thread that sets a context which only queues (never pumps)
+        // posted callbacks, then calls runSynchronously on a task whose own `do!` captured that
+        // same context, cannot finish -- the one thread that could drain the queue is the one now
+        // blocked. Bounded by Thread.Join and the fixture's own Timeout so a regression here fails
+        // the test instead of hanging the run; the thread is background so it cannot block process
+        // exit either way.
+        let mutable finishedNormally = false
+
+        let worker =
+            Threading.Thread(fun () ->
+                Threading.SynchronizationContext.SetSynchronizationContext(QueueingSyncContext())
+
+                let t =
+                    task {
+                        do! Task.Delay(30)
+                        return 1
+                    }
+
+                Task.runSynchronously t
+                finishedNormally <- true
+            )
+
+        worker.IsBackground <- true
+        worker.Start()
+        let joined = worker.Join(TimeSpan.FromSeconds 3.)
+
+        isFalse joined
+        isFalse finishedNormally
 
     // Task.loop exists so a recursive task { } can be written without `return! step`, which is
     // not a tail call: that shape keeps one state machine per iteration alive and nests real

@@ -174,15 +174,31 @@ module Task =
             return ()
         }
 
+    /// <summary>
     /// Blocks until the task completes (ConfigureAwait false). No-op if null; an already-completed
     /// task still has its result observed, so a fault or cancellation that happened before the call
     /// is not silently swallowed.
+    /// </summary>
+    /// <remarks>
+    /// <c>ConfigureAwait(false)</c> here only controls how <i>this call</i> resumes after <paramref name="t"/>
+    /// completes — it cannot change how <paramref name="t"/> itself resumes internally. If
+    /// <paramref name="t"/>'s own <c>do!</c>/<c>await</c> captured an ambient
+    /// <see cref="System.Threading.SynchronizationContext"/> when it started (the default, absent an
+    /// explicit <c>ConfigureAwait(false)</c> inside <paramref name="t"/> itself), its continuation can
+    /// only run once something posts to and pumps that context — and the one thread that could have
+    /// pumped it is the one now blocked here. Safe on a plain thread-pool thread, where
+    /// <c>SynchronizationContext.Current</c> is <c>null</c>; calling this from a thread with a
+    /// captured context (a UI thread, classic ASP.NET) can deadlock. If in doubt, use
+    /// <c>ConfigureAwait(false)</c> throughout the awaited call chain, not just at this call site.
+    /// </remarks>
     /// <param name="t">The task to wait on.</param>
     let runSynchronously (t: #Task) =
         if isNotNullRef t then
             t.ConfigureAwait(false).GetAwaiter().GetResult()
 
-    /// Synchronously gets the result of a Task (ConfigureAwait false).
+    /// <summary>Synchronously gets the result of a Task (ConfigureAwait false).</summary>
+    /// <remarks>Same captured-<see cref="System.Threading.SynchronizationContext"/> deadlock risk as
+    /// <see cref="runSynchronously"/> — see its remarks.</remarks>
     /// <param name="t">The task whose result to retrieve.</param>
     let inline getResult (t: Task<_>) =
         t.ConfigureAwait(false).GetAwaiter().GetResult()
