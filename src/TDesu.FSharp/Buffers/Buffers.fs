@@ -135,21 +135,26 @@ module Bytes =
 
         equal
 
+    /// <summary>
     /// Constant-time byte array comparison (timing-safe for crypto).
     /// Both arrays must be the same length; returns false immediately if lengths differ.
     /// Safe for HMAC verification where output lengths are fixed and known.
+    /// </summary>
+    /// <remarks>
+    /// Delegates to <see cref="System.Security.Cryptography.CryptographicOperations.FixedTimeEquals"/>,
+    /// which carries <c>[MethodImplOptions.NoOptimization]</c> specifically to stop the JIT from
+    /// reintroducing input-dependent timing through a future optimization or vectorization pass —
+    /// a guarantee a hand-written loop in this module cannot give itself. A null array is treated
+    /// as empty (<c>ReadOnlySpan</c>'s own documented behavior for a null backing array), not a
+    /// null-reference error.
+    /// </remarks>
     /// <param name="a">The first byte array.</param>
     /// <param name="b">The second byte array.</param>
     let constantTimeEquals (a: byte[]) (b: byte[]) =
-        if a.Length <> b.Length then
-            false
-        else
-            let mutable diff = 0
-
-            for i = 0 to a.Length - 1 do
-                diff <- diff ||| int (a[i] ^^^ b[i])
-
-            diff = 0
+        System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+            ReadOnlySpan<byte>(a),
+            ReadOnlySpan<byte>(b)
+        )
 
 [<RequireQualifiedAccess>]
 module ArrayPool =

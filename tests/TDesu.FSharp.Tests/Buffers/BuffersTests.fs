@@ -22,6 +22,31 @@ type BytesTests() =
         isFalse (Bytes.constantTimeEquals [| 1uy |] [| 1uy; 2uy |])
 
     [<Test>]
+    member _.``constantTimeEquals matches CryptographicOperations.FixedTimeEquals for equal, unequal, and differently-sized inputs``
+        ()
+        =
+        let cases = [
+            [| 1uy; 2uy; 3uy |], [| 1uy; 2uy; 3uy |]
+            [| 1uy; 2uy; 3uy |], [| 1uy; 2uy; 4uy |]
+            [| 1uy |], [| 1uy; 2uy |]
+            [||], [||]
+        ]
+
+        for a, b in cases do
+            let expected =
+                Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                    ReadOnlySpan<byte>(a),
+                    ReadOnlySpan<byte>(b)
+                )
+
+            equals (Bytes.constantTimeEquals a b) expected
+
+    [<Test>]
+    member _.``constantTimeEquals treats a null array as empty, like ReadOnlySpan does, instead of throwing``() =
+        isTrue (Bytes.constantTimeEquals null null)
+        isFalse (Bytes.constantTimeEquals null [| 1uy |])
+
+    [<Test>]
     member _.``xor throws ArgumentException when lengths differ, instead of silently truncating``() =
         let a = [| 1uy; 2uy; 3uy; 4uy |]
         let b = [| 1uy; 2uy |]
