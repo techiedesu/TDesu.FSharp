@@ -1,5 +1,7 @@
 namespace TDesu.FSharp.IO
 
+open TDesu.FSharp
+
 open System
 
 open System.IO
@@ -56,6 +58,7 @@ module Stream =
     /// </code>
     /// </example>
     /// <exception cref="System.ArgumentNullException">When <paramref name="source"/> or <paramref name="destination"/> is null.</exception>
+    /// <exception cref="System.ArgumentOutOfRangeException">When <paramref name="maxBytes"/> is negative.</exception>
     /// <param name="maxBytes">The maximum number of bytes allowed to be read from <paramref name="source"/>.</param>
     /// <param name="destination">The stream to write to. Not disposed by this function.</param>
     /// <param name="cancellationToken">Token observed on every read and write.</param>
@@ -71,6 +74,8 @@ module Stream =
 
         if isNull destination then
             nullArg (nameof destination)
+
+        Guard.notNegative (nameof maxBytes) maxBytes
 
         task {
             let buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(81920)

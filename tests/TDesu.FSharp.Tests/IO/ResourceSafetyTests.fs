@@ -291,3 +291,18 @@ type StreamCopyUpToTests() =
         | Ok written -> Assert.Fail($"expected Error, got Ok {written}")
 
         equals source.Position 11L
+
+    [<Test>]
+    member _.``a negative maxBytes is rejected instead of silently reporting Ok without reading anything``() =
+        // ARRANGE
+        let payload = Array.create 10 1uy
+        use source = new MemoryStream(payload)
+        use destination = new MemoryStream()
+
+        // ACT / ASSERT
+        %Assert.Throws<ArgumentOutOfRangeException>(fun () ->
+            source
+            |> Stream.copyUpTo -1L destination CancellationToken.None
+            |> Task.getResult
+            |> ignore
+        )
