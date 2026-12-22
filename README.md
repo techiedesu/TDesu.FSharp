@@ -15,6 +15,8 @@ No Haskell jargon. Clear names. Inline everything.
 dotnet add package TDesu.FSharp
 ```
 
+Published versions 3.0.0 and 3.0.1 supply a `netstandard2.1` asset and declare `FSharp.Core >= 10.0.103` and `System.Threading.Channels >= 10.0.11`. Channels backs the public `ChannelWorker` helpers. A compatible target framework can satisfy a declared dependency from its shared framework; the package metadata still includes that dependency.
+
 ## Modules
 
 ### Operators
@@ -586,7 +588,7 @@ fake.Advance(TimeSpan.FromHours 1.0)
 
 - **Idiomatic F#** -- follows FSharp.Core naming: `map`, `bind`, `iter`, `tryX`, `ofX`, `toX`
 - **Inline everything** -- zero-cost abstractions via `[<InlineIfLambda>]`
-- **No dependencies** -- only FSharp.Core
+- **Declared dependencies** -- FSharp.Core and System.Threading.Channels; published package metadata defines their minimum versions
 - **XML docs on all public APIs** -- works with IDE tooltips and [fsdocs](https://techiedesu.github.io/TDesu.FSharp/)
 
 ## License
