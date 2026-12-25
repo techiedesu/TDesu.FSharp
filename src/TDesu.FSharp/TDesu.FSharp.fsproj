@@ -81,6 +81,8 @@
         <Compile Include="Resilience\Memoize.fs" />
         <Compile Include="Resilience\Saga.fs" />
         <Compile Include="Hashing\Hashing.fs" />
+        <!-- System.Text.Json is part of the net10.0 framework and a package elsewhere. -->
+        <Compile Include="Json\JsonElement.fs" Condition="'$(TargetFramework)' == 'net10.0'" />
         <Compile Include="Builders\Builders.fs" />
     </ItemGroup>
 

@@ -56,6 +56,7 @@
         <Compile Include="Resilience\ResilienceTests.fs" />
         <Compile Include="Hashing\HashingTests.fs" />
         <Compile Include="Hashing\EqualityComparerTests.fs" />
+        <Compile Include="Json\JsonElementTests.fs" />
         <Compile Include="Builders\BuilderTests.fs" />
         <Compile Include="Properties\PropertyTests.fs" />
         <Compile Include="Regressions\Release310Tests.fs" />
