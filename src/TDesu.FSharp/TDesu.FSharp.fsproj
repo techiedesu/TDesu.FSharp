@@ -98,7 +98,6 @@
         <PackageReference Include="FSharp.Core" />
         <PackageReference Include="System.Threading.Channels" />
         <PackageReference Include="MinVer" PrivateAssets="all" />
-        <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="all" />
     </ItemGroup>
 
 </Project>
