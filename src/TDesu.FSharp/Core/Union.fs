@@ -2,6 +2,7 @@ namespace TDesu.FSharp
 
 open System
 open System.Linq.Expressions
+open System.Reflection
 open Microsoft.FSharp.Reflection
 
 /// <summary>
@@ -41,18 +42,28 @@ module Union =
     type private UnionInfo<'T> =
         static let info =
             let t = typeof<'T>
+            // Internal unions and private representations are unions too.
+            let flags = BindingFlags.Public ||| BindingFlags.NonPublic
 
-            if FSharpType.IsUnion t then
-                let names = FSharpType.GetUnionCases t |> Array.map (fun c -> c.Name)
+            if FSharpType.IsUnion(t, flags) then
+                let names = FSharpType.GetUnionCases(t, flags) |> Array.map (fun c -> c.Name)
+
+                // Trimming can remove the Tag property's metadata, which only FSharp.Core's reader survives.
+                let tagProperty =
+                    if t.IsValueType then
+                        t.GetProperty("Tag", BindingFlags.Instance ||| flags)
+                    else
+                        null
 
                 let tagReader: 'T -> int =
-                    if t.IsValueType then
-                        let param = Expression.Parameter(t, "value")
-                        let tag = Expression.Property(param, "Tag")
-                        Expression.Lambda<Func<'T, int>>(tag, param).Compile().Invoke
-                    else
-                        let boxedReader = FSharpValue.PreComputeUnionTagReader t
+                    match tagProperty with
+                    | null ->
+                        let boxedReader = FSharpValue.PreComputeUnionTagReader(t, flags)
                         fun value -> boxedReader (box value)
+                    | property ->
+                        let param = Expression.Parameter(t, "value")
+                        let tag = Expression.Property(param, property)
+                        Expression.Lambda<Func<'T, int>>(tag, param).Compile().Invoke
 
                 Ok(names, tagReader)
             else

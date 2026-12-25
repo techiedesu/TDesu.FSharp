@@ -71,7 +71,8 @@ module Guard =
     /// <param name="hi">Inclusive upper bound.</param>
     /// <param name="value">Value to validate.</param>
     let inline inRange (paramName: string) (lo: 'T) (hi: 'T) (value: 'T) =
-        if value < lo || value > hi then
+        // Negated so that NaN, which compares false with everything, is rejected.
+        if not (value >= lo && value <= hi) then
             Operators.argRangeVal paramName (value :> obj) $"Must be between %A{lo} and %A{hi}."
 
     /// <summary>
@@ -81,7 +82,7 @@ module Guard =
     /// <param name="paramName">Name of the parameter for the exception.</param>
     /// <param name="value">Value that must be positive.</param>
     let inline positive (paramName: string) (value: 'T) =
-        if value <= LanguagePrimitives.GenericZero then
+        if not (value > LanguagePrimitives.GenericZero) then
             Operators.argRangeVal paramName (value :> obj) $"Must be positive, got %A{value}."
 
     /// <summary>
@@ -91,5 +92,5 @@ module Guard =
     /// <param name="paramName">Name of the parameter for the exception.</param>
     /// <param name="value">Value that must not be negative.</param>
     let inline notNegative (paramName: string) (value: 'T) =
-        if value < LanguagePrimitives.GenericZero then
+        if not (value >= LanguagePrimitives.GenericZero) then
             Operators.argRangeVal paramName (value :> obj) $"Must not be negative, got %A{value}."

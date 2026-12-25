@@ -192,8 +192,12 @@ module Operators =
     let isValueOptionType (t: Type) =
         t.IsGenericType && t.GetGenericTypeDefinition() = typedefof<voption<_>>
 
-    /// <summary>Unsafe cast like in C#.</summary>
-    /// <param name="a">Value to cast.</param>
+    /// <summary>
+    /// Reinterprets <paramref name="a"/> as <c>'b</c> without any check, as <c>Unsafe.As</c> does. This is not a
+    /// C# cast: nothing is converted or verified, and a wrong <c>'b</c> yields a value that misbehaves wherever
+    /// it is used instead of throwing here.
+    /// </summary>
+    /// <param name="a">Value to reinterpret.</param>
     let inline ucast<'a, 'b> (a: 'a) : 'b = (# "" a: 'b #)
 
     /// <summary>

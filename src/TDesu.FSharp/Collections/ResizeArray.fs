@@ -279,7 +279,9 @@ module ResizeArray =
     /// <param name="ra">The ResizeArray to check.</param>
     let inline isEmpty (ra: ResizeArray<'T>) = isNull ra || ra.Count = 0
 
-    /// Sorts the ResizeArray in-place and returns it (pipeable).
+    /// Sorts the ResizeArray in-place and returns it (pipeable). This is <c>List&lt;T&gt;.Sort()</c>: unstable, and
+    /// for strings ordered by the current culture, unlike <c>List.sort</c>. For the ordinal, stable order of
+    /// FSharp.Core use <c>sortBy id</c>.
     /// <paramref name="ra"/> is the mutation target: a null <paramref name="ra"/> has no empty instance
     /// to sort, so it is a programmer error.
     /// <exception cref="System.ArgumentNullException">When <paramref name="ra"/> is null.</exception>

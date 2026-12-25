@@ -62,17 +62,17 @@ module String =
 /// </summary>
 module Parse =
 
-    /// Matches a string that parses as an int32, extracting the value, using the ambient culture.
+    /// Matches a string that parses as an int32, extracting the value, with the invariant culture, as
+    /// <c>Int32.tryParse</c> does.
     /// <param name="str">The string to parse.</param>
     [<return: Struct>]
-    let inline (|Int|_|) (str: string) =
-        Int32.TryParse(str) |> ValueOption.ofCSharpTryPattern
+    let inline (|Int|_|) (str: string) = Int32.tryParseV str
 
-    /// Matches a string that parses as an int64, extracting the value, using the ambient culture.
+    /// Matches a string that parses as an int64, extracting the value, with the invariant culture, as
+    /// <c>Int64.tryParse</c> does.
     /// <param name="str">The string to parse.</param>
     [<return: Struct>]
-    let inline (|Int64|_|) (str: string) =
-        Int64.TryParse(str) |> ValueOption.ofCSharpTryPattern
+    let inline (|Int64|_|) (str: string) = Int64.tryParseV str
 
     /// Matches a string that parses as a double, extracting the value, using the ambient
     /// culture's decimal separator — e.g. "3.14" fails to match on a comma-decimal locale. Use

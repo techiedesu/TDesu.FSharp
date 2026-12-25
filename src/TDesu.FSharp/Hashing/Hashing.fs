@@ -191,8 +191,27 @@ module CollectionComparer =
 
     /// Equality comparer for lists (structural — F# lists already have structural equality but not IEqualityComparer).
     let forList<'a when 'a: equality> () =
+        // The same element comparer the hash uses; F#'s (=) disagrees with it for arrays and NaN.
+        let elementComparer = EqualityComparer<'a>.Default
+
         { new IEqualityComparer<'a list> with
-            member _.Equals(a, b) = a = b
+            member _.Equals(a, b) =
+                if obj.ReferenceEquals(a, b) then
+                    true
+                elif isNull (box a) || isNull (box b) then
+                    false
+                else
+                    let mutable left = a
+                    let mutable right = b
+                    let mutable eq = true
+
+                    while eq && not left.IsEmpty && not right.IsEmpty do
+                        eq <- elementComparer.Equals(left.Head, right.Head)
+                        left <- left.Tail
+                        right <- right.Tail
+
+                    eq && left.IsEmpty && right.IsEmpty
+
             member _.GetHashCode(lst) = Hash.ofList lst
         }
 
