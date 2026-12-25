@@ -211,6 +211,161 @@ type FileWriteAtomicTests() =
         )
 
     [<Test>]
+    member _.``writeAtomicWith replaces the file when the writer returns Ok``() =
+        withDirectory (fun dir ->
+            let path = System.IO.Path.Combine(dir, "state")
+            System.IO.File.WriteAllBytes(path, [| 7uy |])
+            let mutable seenWhileWriting = [||]
+
+            let result: Result<int, string> =
+                (File.writeAtomicWith
+                    File.createNew
+                    path
+                    CancellationToken.None
+                    (fun file ct ->
+                        task {
+                            do! file.WriteAsync(ReadOnlyMemory [| 1uy; 2uy |], ct)
+                            seenWhileWriting <- System.IO.File.ReadAllBytes path
+                            return Ok 2
+                        }
+                    ))
+                    .GetAwaiter()
+                    .GetResult()
+
+            isOk 2 result
+            equals seenWhileWriting [| 7uy |]
+            equals (System.IO.File.ReadAllBytes path) [| 1uy; 2uy |]
+            equals (files dir) [| "state" |]
+        )
+
+    [<Test>]
+    member _.``writeAtomicWith keeps the old file when the writer returns Error``() =
+        withDirectory (fun dir ->
+            let path = System.IO.Path.Combine(dir, "state")
+            System.IO.File.WriteAllBytes(path, [| 7uy |])
+            use body = new MemoryStream([| 1uy; 2uy; 3uy |])
+
+            let result =
+                (File.writeAtomicWith
+                    File.createNew
+                    path
+                    CancellationToken.None
+                    (fun file ct -> Stream.copyUpTo 2L file ct body))
+                    .GetAwaiter()
+                    .GetResult()
+
+            isTrue (Result.isError result)
+            equals (System.IO.File.ReadAllBytes path) [| 7uy |]
+            equals (files dir) [| "state" |]
+        )
+
+    [<Test>]
+    member _.``writeAtomicWith keeps the old file when the writer throws or is canceled``() =
+        withDirectory (fun dir ->
+            let path = System.IO.Path.Combine(dir, "state")
+            System.IO.File.WriteAllBytes(path, [| 7uy |])
+            use cts = new CancellationTokenSource()
+
+            let run (write: unit -> unit) =
+                File.writeAtomicWith
+                    File.createNew
+                    path
+                    cts.Token
+                    (fun file _ ->
+                        task {
+                            file.WriteByte 1uy
+                            write ()
+                            return Ok()
+                        }
+                    )
+                : Threading.Tasks.Task<Result<unit, string>>
+
+            %Assert.ThrowsAsync<InvalidDataException>(fun () -> run (fun () -> raise (InvalidDataException())))
+
+            // Canceled by the time the writer is done: nothing is committed even though it returned Ok.
+            let canceled = run (fun () -> cts.Cancel())
+            %Assert.CatchAsync<OperationCanceledException>(fun () -> canceled)
+
+            equals (System.IO.File.ReadAllBytes path) [| 7uy |]
+            equals (files dir) [| "state" |]
+        )
+
+    [<Test>]
+    member _.``writeAtomicWith opens nothing when already canceled``() =
+        let mutable opened = false
+
+        let opener (temporary: string) =
+            opened <- true
+            File.createNew temporary
+
+        let canceled: Threading.Tasks.Task<Result<unit, string>> =
+            File.writeAtomicWith
+                opener
+                "never"
+                (CancellationToken true)
+                (fun _ _ -> Threading.Tasks.Task.FromResult(Ok()))
+
+        %Assert.CatchAsync<OperationCanceledException>(fun () -> canceled)
+        isFalse opened
+
+    [<Test>]
+    member _.``a move refused while the destination is open succeeds once the holder lets go``() =
+        if not (OperatingSystem.IsWindows()) then
+            Assert.Ignore "Windows file sharing"
+
+        withDirectory (fun dir ->
+            let path = System.IO.Path.Combine(dir, "state")
+            System.IO.File.WriteAllBytes(path, [| 7uy |])
+            System.IO.File.WriteAllBytes(path + ".new", [| 1uy |])
+            use holder = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+            let mutable pauses = 0
+
+            File.moveOver
+                (fun _ ->
+                    pauses <- pauses + 1
+                    holder.Dispose()
+                )
+                (path + ".new")
+                path
+
+            equals pauses 1
+            equals (System.IO.File.ReadAllBytes path) [| 1uy |]
+
+            System.IO.File.WriteAllBytes(path + ".new", [| 2uy |])
+            use again = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+
+            (File.moveOverAsync
+                (fun _ ->
+                    again.Dispose()
+                    Threading.Tasks.Task.CompletedTask
+                )
+                (path + ".new")
+                path)
+                .GetAwaiter()
+                .GetResult()
+
+            equals (System.IO.File.ReadAllBytes path) [| 2uy |]
+        )
+
+    [<Test>]
+    member _.``a destination that stays open keeps its old content and leaves no temporary file``() =
+        if not (OperatingSystem.IsWindows()) then
+            Assert.Ignore "Windows file sharing"
+
+        withDirectory (fun dir ->
+            let path = System.IO.Path.Combine(dir, "state")
+            System.IO.File.WriteAllBytes(path, [| 7uy |])
+
+            do
+                use _holder = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)
+
+                %Assert.Catch<UnauthorizedAccessException>(fun () -> File.writeAtomic File.createNew path [| 1uy |])
+
+            equals (System.IO.File.ReadAllBytes path) [| 7uy |]
+            equals (files dir) [| "state" |]
+        )
+
+    [<Test>]
     member _.``a temporary path that already exists is not deleted``() =
         withDirectory (fun dir ->
             let foreign = System.IO.Path.Combine(dir, "foreign")

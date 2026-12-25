@@ -69,6 +69,46 @@ module File =
         with _ ->
             ()
 
+    // Windows refuses to rename over a file while another handle has it open. Waiting briefly (127 ms in all)
+    // outlasts the usual holder: a reader, an indexer, an antivirus scan.
+    let private moveRetryDelays = [| 1; 2; 4; 8; 16; 32; 64 |]
+
+    let private isHeldOpen (error: exn) =
+        OperatingSystem.IsWindows()
+        && (
+            match error with
+            | :? UnauthorizedAccessException -> true
+            // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+            | :? IOException -> error.HResult &&& 0xFFFF = 32 || error.HResult &&& 0xFFFF = 33
+            | _ -> false
+        )
+
+    let internal moveOver (pause: int -> unit) (temporary: string) (path: string) : unit =
+        let mutable attempt = 0
+        let mutable moved = false
+
+        while not moved do
+            try
+                System.IO.File.Move(temporary, path, true)
+                moved <- true
+            with error when attempt < moveRetryDelays.Length && isHeldOpen error ->
+                pause moveRetryDelays[attempt]
+                attempt <- attempt + 1
+
+    let internal moveOverAsync (pause: int -> Task) (temporary: string) (path: string) : Task =
+        task {
+            let mutable attempt = 0
+            let mutable moved = false
+
+            while not moved do
+                try
+                    System.IO.File.Move(temporary, path, true)
+                    moved <- true
+                with error when attempt < moveRetryDelays.Length && isHeldOpen error ->
+                    do! pause moveRetryDelays[attempt]
+                    attempt <- attempt + 1
+        }
+
     /// <summary>
     /// Creates a new file for writing with no sharing, failing if anything already exists at
     /// <paramref name="path"/>. The usual <c>openTemporary</c> argument of <see cref="writeAtomic"/>.
@@ -122,9 +162,10 @@ module File =
     /// The result is the temporary file: it has the permissions <paramref name="openTemporary"/> gave it, and
     /// the ACL, attributes and owner of the replaced file are not carried over. A symbolic link at
     /// <paramref name="path"/> is replaced, not followed. The parent directory must exist. On Windows the
-    /// rename fails with <see cref="System.UnauthorizedAccessException"/> while another handle has the
-    /// destination open (even with delete sharing, if it is opened at that moment) or the file is read-only;
-    /// the old file then stays.
+    /// rename is refused while another handle has the destination open (even with delete sharing, if it is
+    /// opened at that moment) or the file is read-only. It is retried for 127 ms, after which the
+    /// <see cref="System.UnauthorizedAccessException"/> or <see cref="System.IO.IOException"/> propagates and
+    /// the old file stays.
     /// </para>
     /// </remarks>
     /// <example>
@@ -151,11 +192,79 @@ module File =
                 stream.Write(content, 0, content.Length)
                 stream.Flush true
 
-            System.IO.File.Move(temporary, path, true)
+            moveOver Thread.Sleep temporary path
             committed <- true
         finally
             if not committed then
                 discard temporary
+
+    /// <summary>
+    /// <see cref="writeAtomic"/> with the content produced by <paramref name="write"/>: for a download, a
+    /// serializer, or anything else that is not already a byte array. <paramref name="path"/> is replaced only
+    /// when <paramref name="write"/> returns <c>Ok</c> and the token is not canceled once the file is on disk.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>Error</c>, an exception or a cancellation deletes the temporary file, leaves <paramref name="path"/>
+    /// untouched and comes out as it went in.
+    /// </para>
+    /// <para>
+    /// The stream belongs to this function: <paramref name="write"/> must not close it. A writer put around it
+    /// has to leave it open and be flushed before <paramref name="write"/> returns.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// Keeps a download only if it arrived complete and within bounds:
+    /// <code>
+    /// let! result =
+    ///     File.writeAtomicWith File.createNew path ct (fun file ct -> Stream.copyUpTo maxBytes file ct body)
+    /// </code>
+    /// </example>
+    /// <exception cref="System.ArgumentException">When <paramref name="path"/> is null, empty or whitespace.</exception>
+    /// <param name="openTemporary">Creates the temporary file at the given path; it must fail if the path exists.</param>
+    /// <param name="path">The file to create or replace.</param>
+    /// <param name="cancellationToken">Passed to <paramref name="write"/> and observed up to the move.</param>
+    /// <param name="write">Writes the new content into the temporary file.</param>
+    let writeAtomicWith
+        (openTemporary: string -> FileStream)
+        (path: string)
+        (cancellationToken: CancellationToken)
+        (write: FileStream -> CancellationToken -> Task<Result<'T, 'Error>>)
+        : Task<Result<'T, 'Error>> =
+        let temporary = temporaryFor path
+
+        task {
+            cancellationToken.ThrowIfCancellationRequested()
+            let stream = openTemporary temporary
+            let mutable committed = false
+
+            try
+                let! outcome =
+                    task {
+                        use stream = stream
+                        let! outcome = write stream cancellationToken
+
+                        match outcome with
+                        | Ok _ ->
+                            do! stream.FlushAsync cancellationToken
+                            stream.Flush true
+                        | Error _ -> ()
+
+                        return outcome
+                    }
+
+                match outcome with
+                | Ok _ ->
+                    cancellationToken.ThrowIfCancellationRequested()
+                    do! moveOverAsync (fun ms -> Task.Delay(ms, cancellationToken)) temporary path
+                    committed <- true
+                | Error _ -> ()
+
+                return outcome
+            finally
+                if not committed then
+                    discard temporary
+        }
 
     /// <summary>
     /// <see cref="writeAtomic"/> with asynchronous writes. Cancellation observed before the move leaves
@@ -171,29 +280,19 @@ module File =
         (cancellationToken: CancellationToken)
         (content: ReadOnlyMemory<byte>)
         : Task =
-        let temporary = temporaryFor path
-
-        task {
-            cancellationToken.ThrowIfCancellationRequested()
-            let stream = openTemporary temporary
-            let mutable committed = false
-
-            try
-                do!
+        let written: Task<Result<unit, unit>> =
+            writeAtomicWith
+                openTemporary
+                path
+                cancellationToken
+                (fun stream token ->
                     task {
-                        use stream = stream
-                        do! stream.WriteAsync(content, cancellationToken)
-                        do! stream.FlushAsync cancellationToken
-                        stream.Flush true
+                        do! stream.WriteAsync(content, token)
+                        return Ok()
                     }
+                )
 
-                cancellationToken.ThrowIfCancellationRequested()
-                System.IO.File.Move(temporary, path, true)
-                committed <- true
-            finally
-                if not committed then
-                    discard temporary
-        }
+        written
 #endif
 
 module Directory =
