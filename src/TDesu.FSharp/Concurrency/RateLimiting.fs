@@ -1,7 +1,17 @@
 namespace TDesu.FSharp.Concurrency
 
 open System
+open System.Diagnostics
 open TDesu.FSharp
+
+/// Time that only moves forward, for limiters given no clock: a wall clock can be stepped back.
+[<Sealed>]
+type internal MonotonicClock() =
+    let origin = DateTimeOffset.UtcNow
+    let elapsed = Stopwatch.StartNew()
+
+    interface IClock with
+        member _.UtcNow = origin + elapsed.Elapsed
 
 /// <summary>
 /// True sliding-window rate limiter. Every granted request's timestamp is kept in a ring buffer
@@ -20,7 +30,8 @@ open TDesu.FSharp
 /// </example>
 /// <param name="maxRequests">Maximum number of requests allowed per window. Must be positive.</param>
 /// <param name="window">Duration of the sliding window. Must be positive.</param>
-/// <param name="clock">Clock implementation for time. Defaults to SystemClock.</param>
+/// <param name="clock">Clock implementation for time. Without it the limiter uses a monotonic clock. Should a
+/// supplied clock step back, no permit is held for longer than one further window.</param>
 [<Sealed>]
 type SlidingWindowLimiter(maxRequests: int, window: TimeSpan, clock: IClock) =
     do
@@ -41,12 +52,20 @@ type SlidingWindowLimiter(maxRequests: int, window: TimeSpan, clock: IClock) =
 
     /// Drops every timestamp that has aged out of the window. Caller must hold lockObj.
     let evictExpired (nowTicks: int64) =
+        // A supplied clock may step back. Permits from its "future" start their window again now, so that none
+        // is held for longer than one window.
+        if count > 0 && timestamps[(head + count - 1) % maxRequests] > nowTicks then
+            for i = 0 to count - 1 do
+                let slot = (head + i) % maxRequests
+                timestamps[slot] <- min timestamps[slot] nowTicks
+
         while count > 0 && nowTicks - timestamps[head] >= windowTicks do
             head <- (head + 1) % maxRequests
             count <- count - 1
 
-    /// Creates a limiter using the system clock.
-    new(maxRequests: int, window: TimeSpan) = SlidingWindowLimiter(maxRequests, window, SystemClock.Instance)
+    /// Creates a limiter that measures the window with a monotonic clock, so stepping the system time has no
+    /// effect on it.
+    new(maxRequests: int, window: TimeSpan) = SlidingWindowLimiter(maxRequests, window, MonotonicClock())
 
     /// <summary>
     /// Try to acquire a permit. Thread-safe.
