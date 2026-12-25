@@ -216,9 +216,15 @@ module Retry =
     /// </para>
     /// <para>
     /// A negative delay counts as zero, and one longer than <see cref="System.Int32.MaxValue"/> milliseconds
-    /// (24.8 days) is shortened to that. Exceptions from <paramref name="operation"/> or
-    /// <paramref name="next"/> are not retried and propagate as they are, cancellations included.
-    /// <paramref name="ct"/> cancels the wait and is handed to every call of <paramref name="operation"/>.
+    /// (24.8 days) is shortened to that. <paramref name="ct"/> cancels the wait and is handed to every call of
+    /// <paramref name="operation"/>.
+    /// </para>
+    /// <para>
+    /// Exceptions from <paramref name="operation"/> or <paramref name="next"/> are not retried and propagate as
+    /// they are. That includes a cancellation while <paramref name="ct"/> is not canceled, which
+    /// <see cref="withBackoff"/> and <see cref="withDelay"/> instead wrap in an
+    /// <see cref="System.InvalidOperationException"/> so that their task faults: here the returned task ends
+    /// <c>Canceled</c> with the operation's own exception.
     /// </para>
     /// </remarks>
     /// <example>
@@ -229,13 +235,13 @@ module Retry =
     ///         ValueSome(max (Retry.backoffDelay (TimeSpan.FromSeconds 1.) attempt) serverDelay)
     ///     | _ -> ValueNone
     ///
-    /// let! response = Retry.onError next ct (fun ct -> send request ct)
+    /// let! response = Retry.withSchedule next ct (fun ct -> send request ct)
     /// </code>
     /// </example>
     /// <param name="next">Decides after each failure: give up, or wait this long and try again.</param>
     /// <param name="ct">Cancels the loop: checked before every attempt and during every wait.</param>
     /// <param name="operation">One attempt.</param>
-    let onError
+    let withSchedule
         (next: int -> 'Error -> TimeSpan voption)
         (ct: CancellationToken)
         (operation: CancellationToken -> Task<Result<'T, 'Error>>)

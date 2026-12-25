@@ -182,7 +182,7 @@ type RetryTests() =
         )
 
 [<TestFixture>]
-type RetryOnErrorTests() =
+type RetryWithScheduleTests() =
 
     /// Answers each call with the next of `outcomes`.
     let scripted (outcomes: Result<int, string> list) =
@@ -198,7 +198,7 @@ type RetryOnErrorTests() =
         operation, (fun () -> calls)
 
     let run next operation =
-        (Retry.onError next CancellationToken.None operation).GetAwaiter().GetResult()
+        (Retry.withSchedule next CancellationToken.None operation).GetAwaiter().GetResult()
 
     [<Test>]
     member _.``retries until Ok, numbering the failed attempts from zero``() =
@@ -240,7 +240,7 @@ type RetryOnErrorTests() =
         let mutable calls = 0
 
         let running =
-            Retry.onError
+            Retry.withSchedule
                 (fun _ (_: string) -> ValueSome(TimeSpan.FromDays 365.))
                 cts.Token
                 (fun _ ->
@@ -264,10 +264,29 @@ type RetryOnErrorTests() =
 
         let error =
             Assert.ThrowsAsync<InvalidOperationException>(fun () ->
-                Retry.onError (fun _ _ -> ValueSome TimeSpan.Zero) CancellationToken.None operation :> Task
+                Retry.withSchedule (fun _ _ -> ValueSome TimeSpan.Zero) CancellationToken.None operation :> Task
             )
 
         equals error.Message "boom"
+        equals calls 1
+
+    [<Test>]
+    member _.``a cancellation from another token comes out as it went in``() =
+        use other = new CancellationTokenSource()
+        other.Cancel()
+        let thrown = OperationCanceledException(other.Token)
+        let mutable calls = 0
+
+        let operation (_: CancellationToken) : Task<Result<int, string>> =
+            calls <- calls + 1
+            Task.FromException<Result<int, string>> thrown
+
+        let error =
+            Assert.CatchAsync<OperationCanceledException>(fun () ->
+                Retry.withSchedule (fun _ _ -> ValueSome TimeSpan.Zero) CancellationToken.None operation :> Task
+            )
+
+        equals error.CancellationToken other.Token
         equals calls 1
 
 [<TestFixture>]
