@@ -202,3 +202,64 @@ module Retry =
 
             return result
         }
+
+    /// <summary>
+    /// Retries an operation that reports failure as <c>Error</c>, asking <paramref name="next"/> after each one
+    /// whether to try again and how long to wait first.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <paramref name="next"/> gets the zero-based number of the attempt that just failed, as
+    /// <see cref="backoffDelay"/> takes it, and the error. <c>ValueNone</c> returns that error;
+    /// <c>ValueSome delay</c> waits and calls <paramref name="operation"/> again. Attempt limits, permanent
+    /// errors and a delay the server asked for are all its decision.
+    /// </para>
+    /// <para>
+    /// A negative delay counts as zero, and one longer than <see cref="System.Int32.MaxValue"/> milliseconds
+    /// (24.8 days) is shortened to that. Exceptions from <paramref name="operation"/> or
+    /// <paramref name="next"/> are not retried and propagate as they are, cancellations included.
+    /// <paramref name="ct"/> cancels the wait and is handed to every call of <paramref name="operation"/>.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// let next attempt error =
+    ///     match error with
+    ///     | RateLimited serverDelay when attempt &lt; 5 ->
+    ///         ValueSome(max (Retry.backoffDelay (TimeSpan.FromSeconds 1.) attempt) serverDelay)
+    ///     | _ -> ValueNone
+    ///
+    /// let! response = Retry.onError next ct (fun ct -> send request ct)
+    /// </code>
+    /// </example>
+    /// <param name="next">Decides after each failure: give up, or wait this long and try again.</param>
+    /// <param name="ct">Cancels the loop: checked before every attempt and during every wait.</param>
+    /// <param name="operation">One attempt.</param>
+    let onError
+        (next: int -> 'Error -> TimeSpan voption)
+        (ct: CancellationToken)
+        (operation: CancellationToken -> Task<Result<'T, 'Error>>)
+        : Task<Result<'T, 'Error>> =
+        task {
+            let mutable attempt = 0
+            let mutable outcome = ValueNone
+
+            while outcome.IsNone do
+                ct.ThrowIfCancellationRequested()
+
+                match! operation ct with
+                | Ok value -> outcome <- ValueSome(Ok value)
+                | Error error ->
+                    match next attempt error with
+                    | ValueNone -> outcome <- ValueSome(Error error)
+                    | ValueSome delay ->
+                        if delay >= TimeSpan.FromMilliseconds 1. then
+                            do! Task.Delay(int (min delay.TotalMilliseconds (float Int32.MaxValue)), ct)
+                        else
+                            // Task.Delay would complete at once; keep a loop of instant failures off the caller.
+                            do! Task.Yield()
+
+                        attempt <- attempt + 1
+
+            return outcome.Value
+        }
