@@ -18,18 +18,18 @@ open System.Threading.Tasks
 /// </code>
 /// </example>
 [<Sealed>]
-type TaskGroup private (cts: System.Threading.CancellationTokenSource) =
+type TaskGroup private (cts: System.Threading.CancellationTokenSource, parent: System.Threading.CancellationToken) =
     let tasks = System.Collections.Concurrent.ConcurrentBag<Task>()
     let errors = System.Collections.Concurrent.ConcurrentBag<exn>()
     let token = cts.Token
 
     /// Creates a TaskGroup with its own CancellationTokenSource.
-    new() = new TaskGroup(new System.Threading.CancellationTokenSource())
+    new() = new TaskGroup(new System.Threading.CancellationTokenSource(), System.Threading.CancellationToken.None)
 
     /// Creates a TaskGroup linked to a parent CancellationToken.
     /// <param name="parentToken">Parent token — group cancels when parent does.</param>
     new(parentToken: System.Threading.CancellationToken) =
-        new TaskGroup(System.Threading.CancellationTokenSource.CreateLinkedTokenSource(parentToken))
+        new TaskGroup(System.Threading.CancellationTokenSource.CreateLinkedTokenSource(parentToken), parentToken)
 
     /// Token that is cancelled when any task fails or the group is disposed. Stays readable after
     /// <see cref="M:TDesu.FSharp.Tasks.TaskGroup.Dispose"/>, unlike <c>cts.Token</c> itself.
@@ -65,15 +65,22 @@ type TaskGroup private (cts: System.Threading.CancellationTokenSource) =
         tasks.Add(t)
 
     /// <summary>
-    /// Wait for all tasks to complete. Throws <see cref="AggregateException"/> if any failed.
+    /// Wait for all tasks to complete. Throws <see cref="AggregateException"/> if any failed, and
+    /// <see cref="OperationCanceledException"/> if the parent token was canceled and nothing failed otherwise.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// A canceled parent means the work was abandoned, so <c>WaitAll</c> does not report success even when
+    /// every task returned quietly. A task's own failure still comes out as <see cref="AggregateException"/>.
+    /// </para>
+    /// <para>
     /// Also waits for a task added via <see cref="Run"/> while this call is already awaiting
     /// earlier ones — it re-snapshots the task set after each round and keeps awaiting until a
     /// round adds nothing new, instead of awaiting a single snapshot taken when <c>WaitAll</c> was
     /// first called. This matches the dynamic fan-out a Go <c>errgroup</c> supports (<c>Wait</c>
     /// there is counter-based, not a point-in-time snapshot), which this type's own summary already
     /// compares itself to.
+    /// </para>
     /// </remarks>
     member _.WaitAll() : Task =
         task {
@@ -90,8 +97,14 @@ type TaskGroup private (cts: System.Threading.CancellationTokenSource) =
 
                 snapshot <- tasks.ToArray()
 
-            if not errors.IsEmpty then
-                raise (AggregateException(errors.ToArray()))
+            let failures = errors.ToArray()
+
+            // With the parent canceled, a task that saw it through a token linked to the group's is no failure.
+            if failures |> Array.forall (fun e -> e :? OperationCanceledException) then
+                parent.ThrowIfCancellationRequested()
+
+            if failures.Length > 0 then
+                raise (AggregateException(failures))
         }
 
     interface IDisposable with
