@@ -19,7 +19,7 @@ dotnet add package TDesu.FSharp
 | `TDesu.FSharp.Tasks` | `Task.map/bind/zip/zip3/catch`, `TaskResult.*`, `TaskGroup`, `Task.parallelThrottle`, `Task.fireAndForget` |
 | `TDesu.FSharp.Collections` | `Dictionary.tryGetValue`, `ResizeArray.*`, `Seq.tryMax/tryMin/tryAverage`, `Stack.*` |
 | `TDesu.FSharp.Concurrency` | `AsyncGate`, `KeyedGate`, `SingleFlight`, `ChannelWorker`, `PeriodicTimer`, `CancellationToken.linked`, `BoundedDict`, `BoundedQueue`, `Signal`, `SlidingWindowLimiter`, `AtomicInt64` |
-| `TDesu.FSharp.Resilience` | `Retry.withBackoff/onError`, `CircuitBreaker`, `Timeout.afterLinked`, `Memoize.withTtlAsync`, `Saga.run` |
+| `TDesu.FSharp.Resilience` | `Retry.withBackoff/withSchedule`, `CircuitBreaker`, `Timeout.afterLinked`, `Memoize.withTtlAsync`, `Saga.run` |
 | `TDesu.FSharp.IO` | `Env.getVar/requireVar`, `Disposable.deferStack`, `TemporaryFileStream`, `Stream.copyUpTo/readUpTo`, `File.writeAtomic/writeAtomicWith` (net10.0 only) |
 | `TDesu.FSharp.Json` | `JsonElement.tryProperty/tryString/tryInt64` for untrusted JSON (net10.0 only) |
 | `TDesu.FSharp.Buffers` | `Bytes.xor/concat/constantTimeEquals`, `ArrayPool.useBytes` |

@@ -130,11 +130,16 @@ module internal Turn =
 /// <para>
 /// Not reentrant: work that calls back into the same gate and awaits it waits for itself for ever.
 /// </para>
+/// <para>
+/// The work returns <c>Task&lt;'T&gt;</c>; a second overload for <c>Task</c> would make every lambda ambiguous.
+/// Pass a plain task through <c>Task.asUnit</c>.
+/// </para>
 /// </remarks>
 /// <example>
 /// <code>
 /// let writes = AsyncGate()
 /// let save state = writes.Run(ct, fun () -> store.Write state)
+/// let flush () = writes.Run(ct, fun () -> stream.FlushAsync ct |> Task.asUnit)
 /// </code>
 /// </example>
 [<Sealed>]
@@ -182,12 +187,14 @@ type AsyncGate() =
 /// </summary>
 /// <remarks>
 /// A key takes memory only while somebody holds or waits for its gate. Ordering, cancellation, failures and
-/// non-reentrancy are those of <see cref="AsyncGate"/>.
+/// non-reentrancy are those of <see cref="AsyncGate"/>, and so is the shape of the work: pass a plain
+/// <c>Task</c> through <c>Task.asUnit</c>.
 /// </remarks>
 /// <example>
 /// <code>
 /// let chats = KeyedGate&lt;int64&gt;()
 /// let update chatId = chats.Run(chatId, ct, fun () -> readModifyWrite chatId)
+/// let drop chatId = chats.Run(chatId, ct, fun () -> connection.DeleteAsync(chatId, ct) |> Task.asUnit)
 /// </code>
 /// </example>
 [<Sealed>]

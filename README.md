@@ -389,6 +389,8 @@ use deadline = CancellationToken.linked (TimeSpan.FromSeconds 10.) ct
 // Async locks: one at a time, in call order, never on the caller's SynchronizationContext. Not reentrant.
 let writes = AsyncGate()
 do! writes.Run(ct, fun () -> saveState state)
+// The work returns Task<'T>; pass a plain Task through Task.asUnit
+do! writes.Run(ct, fun () -> stream.FlushAsync ct |> Task.asUnit)
 
 let chats = KeyedGate<int64>() // one gate per key; a key takes memory only while in use
 do! chats.Run(chatId, ct, fun () -> updateChat chatId)
@@ -448,7 +450,7 @@ let! result = Retry.withBackoff 3 (TimeSpan.FromMilliseconds 500.0) ct (fun () -
 
 // Retry a Result: you decide which errors are worth it and how long to wait
 let! response =
-    Retry.onError
+    Retry.withSchedule
         (fun attempt error ->
             match error with
             | RateLimited serverDelay when attempt < 5 ->
@@ -457,9 +459,12 @@ let! response =
         ct
         (fun ct -> send request ct)
 
-// Circuit breaker
+// Circuit breaker: every exception counts, a dependency cut off by its deadline included
 let breaker = CircuitBreaker.create { Threshold = 5; Cooldown = TimeSpan.FromSeconds 30.0 }
 let! data = breaker.Run(fun () -> callExternalApi())
+
+// With the caller's token, a call the caller abandoned is not counted
+let! data = breaker.Run(ct, fun () -> callExternalApi())
 
 // Timeout with cancellation
 let! data = Timeout.afterLinked (TimeSpan.FromSeconds 10.0) ct (fun ct ->

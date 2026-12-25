@@ -16,10 +16,9 @@ Code that relied on the old behaviour sees these changes:
   through a token linked to it ends the task `Canceled`, not `InvalidOperationException` (or `Error`).
 - `Timeout.after`/`afterLinked` report `TimeoutException` for work that observes the deadline through a token
   of its own. The price: an unrelated cancellation raised after the deadline has passed is reported as a
-  timeout too.
+  timeout too. `afterLinked` reports the parent's cancellation when the parent was canceled first.
 - `ChannelWorker` `PostAsync` canceled by its caller throws with the caller's token.
-- `CircuitBreaker` does not count canceled calls as failures (an `HttpClient` timeout still counts), and only
-  the half-open probe can close or reopen it.
+- Only the half-open probe can close or reopen a `CircuitBreaker`.
 - `PeriodicTimer.start`, `startCounted` and `startImmediate` reject an interval above 49.7 days, which used to
   spin or fault; an interval under 1 ms no longer keeps the calling thread.
 - `SlidingWindowLimiter(maxRequests, window)` measures time with a monotonic clock instead of the system time.
@@ -38,7 +37,9 @@ Code that relied on the old behaviour sees these changes:
   `netstandard2.1` has no atomic primitive for this, so these functions do not exist there.
 - `AsyncGate` and `KeyedGate<'Key>`: async locks, global or per key, that keep call order, do not resume on the
   caller's `SynchronizationContext` and forget idle keys.
-- `Retry.onError`: retry an operation returning `Result`, with the decision and the delay chosen per error.
+- `Retry.withSchedule`: retry an operation returning `Result`, with the decision and the delay chosen per error.
+- `CircuitBreaker` `Run(ct, f)`: a call abandoned through the caller's `ct` is not counted as a failure.
+  `Run(f)` counts every exception, as before.
 - `TDesu.FSharp.Json.JsonElement.tryProperty`/`tryString`/`tryInt64` (`net10.0` only): read untrusted JSON
   without the exceptions the `System.Text.Json` "Try" methods throw.
 - `BoundedDict.TryAdd`: add only when absent, evicting the oldest.
@@ -50,8 +51,7 @@ Code that relied on the old behaviour sees these changes:
 
 ### Fixed
 - `Memoize`, `SingleFlight` and `KeyedGate` accept `unit` and `None` as keys.
-- `Union.caseName`/`caseNames` work for internal unions and unions with a private representation, and for
-  struct unions in trimmed applications.
+- `Union.caseName`/`caseNames` work for internal unions and unions with a private representation.
 - `PeriodicTimer.run` shortens a pause longer than a timer can hold instead of faulting.
 - `CircuitBreaker` with `Cooldown = TimeSpan.MaxValue` stays open; it never opened.
 - `Retry.backoffDelay` with a zero base delay no longer throws for a large attempt number.
