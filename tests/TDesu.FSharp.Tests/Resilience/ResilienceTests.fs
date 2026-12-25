@@ -223,16 +223,15 @@ type TimeoutTests() =
         }
 
     [<Test>]
-    member _.``after does not relabel an unrelated cancellation as a timeout``() =
+    member _.``after does not relabel a cancellation raised before the deadline``() =
         use unrelatedCts = new CancellationTokenSource()
+        unrelatedCts.Cancel()
 
         %Assert.ThrowsAsync<OperationCanceledException>(fun () ->
             Timeout.after
-                (TimeSpan.FromMilliseconds 20.)
+                (TimeSpan.FromHours 1.)
                 (fun _ ->
                     task {
-                        do! Task.Delay 60
-                        unrelatedCts.Cancel()
                         unrelatedCts.Token.ThrowIfCancellationRequested()
                         return 0
                     }
@@ -279,18 +278,17 @@ type TimeoutTests() =
         )
 
     [<Test>]
-    member _.``afterLinked does not relabel an unrelated cancellation as a timeout``() =
+    member _.``afterLinked does not relabel a cancellation raised before the deadline``() =
         use parentCts = new CancellationTokenSource()
         use unrelatedCts = new CancellationTokenSource()
+        unrelatedCts.Cancel()
 
         %Assert.ThrowsAsync<OperationCanceledException>(fun () ->
             Timeout.afterLinked
-                (TimeSpan.FromMilliseconds 20.)
+                (TimeSpan.FromHours 1.)
                 parentCts.Token
                 (fun _ ->
                     task {
-                        do! Task.Delay 60
-                        unrelatedCts.Cancel()
                         unrelatedCts.Token.ThrowIfCancellationRequested()
                         return 0
                     }

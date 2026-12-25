@@ -118,7 +118,13 @@ module ChannelWorker =
         member _.PostAsync(item: 'T, ct: CancellationToken) : Task =
             task {
                 use linked = CancellationTokenSource.CreateLinkedTokenSource(ct, workerCt)
-                do! channel.Writer.WriteAsync(item, linked.Token)
+
+                try
+                    do! channel.Writer.WriteAsync(item, linked.Token)
+                with :? System.OperationCanceledException when linked.IsCancellationRequested ->
+                    // The exception names the linked token; callers compare it with the one they passed.
+                    ct.ThrowIfCancellationRequested()
+                    workerCt.ThrowIfCancellationRequested()
             }
             :> Task
 

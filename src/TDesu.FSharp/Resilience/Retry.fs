@@ -22,19 +22,13 @@ module Retry =
         ExceptionDispatchInfo.Capture(ex).Throw()
         Unchecked.defaultof<'a>
 
-    /// True when <paramref name="oce"/> was raised by <paramref name="ct"/> itself.
-    /// <param name="ct">The retry loop's own cancellation token.</param>
-    /// <param name="oce">The caught cancellation.</param>
-    let inline private isOwnCancellation (ct: CancellationToken) (oce: OperationCanceledException) =
-        ct.IsCancellationRequested && oce.CancellationToken = ct
-
-    /// Wraps a cancellation raised by a token other than the retry loop's own: the resulting task
-    /// must fault rather than cancel, since the loop's own <paramref name="ct"/> was never cancelled
-    /// and a caller checking <c>Task.IsCanceled</c> must not be misled into thinking it was.
+    /// Wraps a cancellation that happened while the retry loop's own token was not canceled: the
+    /// resulting task must fault rather than cancel, so that a caller checking <c>Task.IsCanceled</c>
+    /// is not misled into thinking it was.
     /// <param name="oce">The foreign cancellation to wrap.</param>
     let inline private foreignCancellation (oce: OperationCanceledException) : exn =
         InvalidOperationException(
-            "The operation was canceled by a cancellation token other than the one given to the retry loop. Not retried, and not reported as the retry loop's own cancellation.",
+            "The operation was canceled while the token given to the retry loop was not. Not retried, and not reported as the retry loop's own cancellation.",
             oce
         )
         :> exn
@@ -52,8 +46,12 @@ module Retry =
     /// <param name="baseDelay">Initial delay; doubles after each failed attempt.</param>
     /// <param name="attempt">The zero-based attempt number that just failed.</param>
     let backoffDelay (baseDelay: TimeSpan) (attempt: int) : TimeSpan =
-        let rawMs = baseDelay.TotalMilliseconds * pown 2.0 attempt
-        TimeSpan.FromMilliseconds(min rawMs maxBackoffDelay.TotalMilliseconds)
+        // Zero times an overflowed power of two is NaN, which TimeSpan rejects.
+        if baseDelay = TimeSpan.Zero then
+            TimeSpan.Zero
+        else
+            let rawMs = baseDelay.TotalMilliseconds * pown 2.0 attempt
+            TimeSpan.FromMilliseconds(min rawMs maxBackoffDelay.TotalMilliseconds)
 
     /// <summary>
     /// Retries <paramref name="f"/> up to <paramref name="maxRetries"/> times with exponential backoff.
@@ -61,11 +59,12 @@ module Retry =
     /// exception if all attempts fail.
     /// </summary>
     /// <remarks>
-    /// Cancellation is never retried. An <see cref="System.OperationCanceledException"/> raised by
-    /// <paramref name="ct"/> itself propagates as-is — the returned task ends up <c>Canceled</c>, like
-    /// any task cancelled through its own token. One raised through any other token is not retried
-    /// either, but surfaces as a <c>Faulted</c> task wrapping the original exception: <paramref name="ct"/>
-    /// was never cancelled, so reporting <c>Canceled</c> would mislead a caller that checks it.
+    /// Cancellation is never retried. Once <paramref name="ct"/> is canceled, an
+    /// <see cref="System.OperationCanceledException"/> from <paramref name="f"/> — whether it carries
+    /// <paramref name="ct"/> or a token linked to it — ends the returned task <c>Canceled</c>. While
+    /// <paramref name="ct"/> is not canceled, a cancellation is not retried either, but surfaces as a
+    /// <c>Faulted</c> task wrapping the original exception, since reporting <c>Canceled</c> would mislead
+    /// a caller that checks it.
     /// </remarks>
     /// <example>
     /// <code>
@@ -100,9 +99,8 @@ module Retry =
                     result <- v
                     success <- true
                 with
-                | :? OperationCanceledException as oce when isOwnCancellation ct oce ->
-                    ExceptionDispatchInfo.Capture(oce).Throw()
                 | :? OperationCanceledException as oce ->
+                    ct.ThrowIfCancellationRequested()
                     lastEx <- foreignCancellation oce
                     stop <- true
                 | ex ->
@@ -127,10 +125,10 @@ module Retry =
     /// Retries <paramref name="f"/> with exponential backoff, returning <c>Result</c> instead of throwing.
     /// </summary>
     /// <remarks>
-    /// Cancellation through the retry loop's own <paramref name="ct"/> is never turned into an
+    /// Cancellation of the retry loop's own <paramref name="ct"/> is never turned into an
     /// <c>Error</c>: it propagates, leaving the returned task itself <c>Canceled</c>. Every other
-    /// failure — including a cancellation from a foreign token, which <see cref="withBackoff"/>
-    /// already turns into an ordinary failure — becomes <c>Error</c>.
+    /// failure — including a cancellation while <paramref name="ct"/> is not canceled, which
+    /// <see cref="withBackoff"/> already turns into an ordinary failure — becomes <c>Error</c>.
     /// </remarks>
     /// <returns><c>Ok(value)</c> on success, <c>Error(exn)</c> after all retries fail.</returns>
     /// <param name="maxRetries">Maximum number of retry attempts.</param>
@@ -148,7 +146,7 @@ module Retry =
                 let! v = withBackoff maxRetries baseDelay ct f
                 return Ok v
             with
-            | :? OperationCanceledException as oce when isOwnCancellation ct oce -> return reraiseCaptured oce
+            | :? OperationCanceledException as oce when ct.IsCancellationRequested -> return reraiseCaptured oce
             | ex -> return Error ex
         }
 
@@ -157,7 +155,7 @@ module Retry =
     /// </summary>
     /// <remarks>
     /// Cancellation is handled exactly as in <see cref="withBackoff"/>: never retried, the retry
-    /// loop's own cancellation propagates as <c>Canceled</c>, a foreign one surfaces as <c>Faulted</c>.
+    /// loop's own cancellation propagates as <c>Canceled</c>, any other surfaces as <c>Faulted</c>.
     /// </remarks>
     /// <exception cref="System.ArgumentException">When <paramref name="maxRetries"/> or <paramref name="delay"/> is negative.</exception>
     /// <exception cref="System.Exception">Re-raises the last exception after all retries are exhausted.</exception>
@@ -187,9 +185,8 @@ module Retry =
                     result <- v
                     success <- true
                 with
-                | :? OperationCanceledException as oce when isOwnCancellation ct oce ->
-                    ExceptionDispatchInfo.Capture(oce).Throw()
                 | :? OperationCanceledException as oce ->
+                    ct.ThrowIfCancellationRequested()
                     lastEx <- foreignCancellation oce
                     stop <- true
                 | ex ->
