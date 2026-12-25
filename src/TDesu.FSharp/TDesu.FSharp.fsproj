@@ -3,7 +3,7 @@
     <PropertyGroup>
         <!-- Directory.Build.props sets the singular property, which would otherwise win. -->
         <TargetFramework />
-        <TargetFrameworks>netstandard2.1;net10.0</TargetFrameworks>
+        <TargetFrameworks>net10.0;netstandard2.1</TargetFrameworks>
         <RootNamespace>TDesu.FSharp</RootNamespace>
         <Authors>TDesu</Authors>
         <Description>Generic F# utility library: operators, type extensions, computation expressions, string helpers, task/result combinators.</Description>
