@@ -44,8 +44,17 @@ module Memoize =
         =
         (cache :> ICollection<KeyValuePair<'TKey, 'TEntry>>).Remove(entry) |> ignore
 
+    /// The value of an entry's <c>Lazy</c>. A <c>Lazy</c> keeps the exception it threw, so a failed entry is removed
+    /// before the exception propagates: the next call computes the value again.
+    let private force (cache: ConcurrentDictionary<'TKey, Lazy<'TValue>>) (key: 'TKey) (entry: Lazy<'TValue>) =
+        try
+            entry.Value
+        with _ ->
+            removeIfUnchanged cache (KeyValuePair(key, entry))
+            reraise ()
+
     /// <summary>
-    /// Memoizes a function. Cached forever (or until process restart).
+    /// Memoizes a function. Cached forever (or until process restart). A failure is not cached.
     /// </summary>
     /// <remarks>
     /// Concurrent calls for a key that is not cached yet share one execution of <paramref name="f"/>:
@@ -57,22 +66,25 @@ module Memoize =
     /// stored, which runs <paramref name="f"/> at most once
     /// (<c>LazyThreadSafetyMode.ExecutionAndPublication</c>). A cache hit still does not allocate:
     /// reading an already-computed <c>Lazy&lt;'T&gt;.Value</c> is a volatile field read, no different
-    /// in kind from the plain dictionary read this replaced.
+    /// in kind from the plain dictionary read this replaced. The dictionaries of this module key on
+    /// <c>ValueTuple&lt;'TKey&gt;</c>, so that <c>unit</c> and <c>None</c>, which are null references, are keys
+    /// like any other.
     /// </remarks>
     /// <param name="f">Function whose results are cached by input key.</param>
     let create (f: 'TKey -> 'TValue) =
-        let cache = ConcurrentDictionary<'TKey, Lazy<'TValue>>()
+        let cache = ConcurrentDictionary<ValueTuple<'TKey>, Lazy<'TValue>>()
 
         fun key ->
+            let slot = ValueTuple<'TKey>(key)
             let mutable existing = Unchecked.defaultof<Lazy<'TValue>>
 
-            if cache.TryGetValue(key, &existing) then
-                existing.Value
+            if cache.TryGetValue(slot, &existing) then
+                force cache slot existing
             else
                 let candidate =
                     Lazy<'TValue>((fun () -> f key), LazyThreadSafetyMode.ExecutionAndPublication)
 
-                (cache.GetOrAdd(key, candidate)).Value
+                force cache slot (cache.GetOrAdd(slot, candidate))
 
     /// Memoizes an async function. Cached forever.
     /// Concurrent calls for a key that is not cached yet share one execution of f
@@ -80,13 +92,14 @@ module Memoize =
     /// caller that shared the failed execution sees it, and the next call runs f again.
     /// <param name="f">Async function whose results are cached by input key.</param>
     let createAsync (f: 'TKey -> Task<'TValue>) =
-        let cache = ConcurrentDictionary<'TKey, Task<'TValue>>()
+        let cache = ConcurrentDictionary<ValueTuple<'TKey>, Task<'TValue>>()
         let flights = SingleFlight<'TKey, 'TValue>()
 
         fun key ->
+            let slot = ValueTuple<'TKey>(key)
             let mutable t = null
 
-            if cache.TryGetValue(key, &t) then
+            if cache.TryGetValue(slot, &t) then
                 t
             else
                 flights.Run(
@@ -95,11 +108,11 @@ module Memoize =
                         task {
                             // A run that finished between the miss above and this one already
                             // filled the cache; asking f again would be the duplicate this prevents.
-                            match cache.TryGetValue key with
+                            match cache.TryGetValue slot with
                             | true, t -> return! t
                             | _ ->
                                 let! v = f key
-                                cache[key] <- Task.FromResult v
+                                cache[slot] <- Task.FromResult v
                                 return v
                         }
                 )
@@ -115,12 +128,14 @@ module Memoize =
     /// races <c>TryUpdate</c>'s compare-and-swap against the exact stale instance observed (retried
     /// on failure — another caller already replaced it, so the freshly-stored entry is re-read from
     /// the top). Only the caller whose candidate actually wins either race counts the recompute
-    /// against the periodic cleanup cadence.
+    /// against the periodic cleanup cadence. A failed computation is not cached.
     /// </remarks>
     /// <param name="ttl">Duration before a cached entry expires.</param>
     /// <param name="f">Function whose results are cached by input key.</param>
     let withTtl (ttl: TimeSpan) (f: 'TKey -> 'TValue) =
-        let cache = ConcurrentDictionary<'TKey, Lazy<struct ('TValue * int64)>>()
+        let cache =
+            ConcurrentDictionary<ValueTuple<'TKey>, Lazy<struct ('TValue * int64)>>()
+
         let ttlStopwatchTicks = stopwatchTicksOf ttl
         let mutable misses = 0L
 
@@ -155,18 +170,19 @@ module Memoize =
                             removeIfUnchanged cache kvp
 
         let rec get key =
+            let slot = ValueTuple<'TKey>(key)
             let mutable existing = Unchecked.defaultof<Lazy<struct ('TValue * int64)>>
 
-            if cache.TryGetValue(key, &existing) then
-                let struct (v, ts) = existing.Value
+            if cache.TryGetValue(slot, &existing) then
+                let struct (v, ts) = force cache slot existing
 
                 if Stopwatch.GetTimestamp() - ts < ttlStopwatchTicks then
                     v
                 else
                     let candidate = newEntry key
 
-                    if cache.TryUpdate(key, candidate, existing) then
-                        let struct (v2, _) = candidate.Value
+                    if cache.TryUpdate(slot, candidate, existing) then
+                        let struct (v2, _) = force cache slot candidate
                         cleanup ()
                         v2
                     else
@@ -175,8 +191,8 @@ module Memoize =
                         get key
             else
                 let candidate = newEntry key
-                let winner = cache.GetOrAdd(key, candidate)
-                let struct (v, _) = winner.Value
+                let winner = cache.GetOrAdd(slot, candidate)
+                let struct (v, _) = force cache slot winner
 
                 if obj.ReferenceEquals(winner, candidate) then
                     cleanup ()
@@ -192,13 +208,15 @@ module Memoize =
     /// <param name="ttl">Duration before a cached entry expires.</param>
     /// <param name="f">Async function whose results are cached by input key.</param>
     let withTtlAsync (ttl: TimeSpan) (f: 'TKey -> Task<'TValue>) =
-        let cache = ConcurrentDictionary<'TKey, struct (Task<'TValue> * int64)>()
+        let cache =
+            ConcurrentDictionary<ValueTuple<'TKey>, struct (Task<'TValue> * int64)>()
+
         let flights = SingleFlight<'TKey, 'TValue>()
         let ttlStopwatchTicks = stopwatchTicksOf ttl
         let mutable misses = 0L
 
-        let fresh key =
-            match cache.TryGetValue key with
+        let fresh (key: 'TKey) =
+            match cache.TryGetValue(ValueTuple<'TKey>(key)) with
             | true, struct (t, ts) when Stopwatch.GetTimestamp() - ts < ttlStopwatchTicks -> ValueSome t
             | _ -> ValueNone
 
@@ -215,7 +233,7 @@ module Memoize =
                             | ValueNone ->
                                 let! v = f key
                                 let nowTicks = Stopwatch.GetTimestamp()
-                                cache[key] <- struct (Task.FromResult v, nowTicks)
+                                cache[ValueTuple<'TKey>(key)] <- struct (Task.FromResult v, nowTicks)
                                 let n = Interlocked.Increment(&misses)
 
                                 if n % 1000L = 0L then

@@ -4,6 +4,25 @@ open System
 open System.Collections.Generic
 open System.Threading.Tasks
 
+/// Lets a dictionary key on values that are null references (<c>unit</c>, <c>None</c>), which
+/// <c>Dictionary</c> rejects: the key is wrapped in a <c>ValueTuple</c> and compared with the caller's comparer.
+[<Sealed>]
+type internal NullableKeyComparer<'TKey>(comparer: IEqualityComparer<'TKey>) =
+    let comparer =
+        match comparer with
+        | null -> EqualityComparer<'TKey>.Default :> IEqualityComparer<'TKey>
+        | given -> given
+
+    interface IEqualityComparer<ValueTuple<'TKey>> with
+        member _.Equals(left, right) =
+            comparer.Equals(left.Item1, right.Item1)
+
+        member _.GetHashCode key =
+            if isNull (box key.Item1) then
+                0
+            else
+                comparer.GetHashCode key.Item1
+
 /// <summary>
 /// One run per key at a time. A call for a key whose work is already running joins that run instead
 /// of starting a second one, and gets the same value — or the same exception, or the same
@@ -35,10 +54,12 @@ open System.Threading.Tasks
 [<Sealed>]
 type SingleFlight<'TKey, 'TValue>(comparer: IEqualityComparer<'TKey>) =
     let gate = obj ()
-    let inFlight = Dictionary<'TKey, Task<'TValue>>(comparer)
+
+    let inFlight =
+        Dictionary<ValueTuple<'TKey>, Task<'TValue>>(NullableKeyComparer<'TKey> comparer)
 
     let free (key: 'TKey) =
-        lock gate (fun () -> inFlight.Remove key |> ignore)
+        lock gate (fun () -> inFlight.Remove(ValueTuple<'TKey>(key)) |> ignore)
 
     new() = SingleFlight<'TKey, 'TValue>(EqualityComparer<'TKey>.Default)
 
@@ -55,11 +76,11 @@ type SingleFlight<'TKey, 'TValue>(comparer: IEqualityComparer<'TKey>) =
             lock
                 gate
                 (fun () ->
-                    match inFlight.TryGetValue key with
+                    match inFlight.TryGetValue(ValueTuple<'TKey>(key)) with
                     | true, running -> running
                     | _ ->
                         owner <- TaskCompletionSource<'TValue>(TaskCreationOptions.RunContinuationsAsynchronously)
-                        inFlight[key] <- owner.Task
+                        inFlight[ValueTuple<'TKey>(key)] <- owner.Task
                         owner.Task
                 )
 
@@ -86,7 +107,7 @@ type SingleFlight<'TKey, 'TValue>(comparer: IEqualityComparer<'TKey>) =
     /// Whether a run for <paramref name="key"/> is in progress.
     /// <param name="key">The key to check.</param>
     member _.IsRunning(key: 'TKey) : bool =
-        lock gate (fun () -> inFlight.ContainsKey key)
+        lock gate (fun () -> inFlight.ContainsKey(ValueTuple<'TKey>(key)))
 
     /// How many keys have a run in progress.
     member _.Count: int = lock gate (fun () -> inFlight.Count)
