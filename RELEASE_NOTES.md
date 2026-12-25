@@ -5,6 +5,8 @@
   overwriting move; a failure or cancellation deletes the temporary file and keeps the original exception.
   `File.createNew` is the default opener; pass your own to set permissions.
 - `Stream.readUpTo`: read a stream into an array, or `Error` once it holds more than the given bytes.
+- `Disposable.DeferStack.Dismiss`: forget the registered cleanups once ownership has moved on, so a
+  `DeferStack` can roll back a half-built object, including in `task { }`, where `reraise` is unavailable.
 
 ## 3.0.1
 

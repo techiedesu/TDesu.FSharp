@@ -52,6 +52,43 @@ type DisposableTests() =
         equals count 1
 
     [<Test>]
+    member _.``DeferStack Dismiss drops the earlier cleanups and keeps the later ones``() =
+        let mutable ran = []
+
+        do
+            use stack = Disposable.deferStack ()
+            stack.Add(fun () -> ran <- "dismissed" :: ran)
+            stack.Dismiss()
+            stack.Add(fun () -> ran <- "kept" :: ran)
+
+        equals (List.toArray ran) [| "kept" |]
+
+    [<Test>]
+    member _.``DeferStack rolls back a failed task and leaves a committed one alone``() =
+        let mutable disposed = 0
+
+        let acquire (fail: bool) =
+            task {
+                use rollback = Disposable.deferStack ()
+                rollback.Add(fun () -> disposed <- disposed + 1)
+                do! System.Threading.Tasks.Task.Yield()
+
+                if fail then
+                    failwith "setup failed"
+
+                rollback.Dismiss()
+            }
+
+        (acquire false).GetAwaiter().GetResult()
+        equals disposed 0
+
+        let error =
+            Assert.Throws<Exception>(fun () -> (acquire true).GetAwaiter().GetResult())
+
+        equals error.Message "setup failed"
+        equals disposed 1
+
+    [<Test>]
     member _.``DeferStack reports aggregated dispose errors in occurrence order``() =
         let stack = Disposable.deferStack ()
         stack.Add(fun () -> failwith "first") // added first, runs last (LIFO)

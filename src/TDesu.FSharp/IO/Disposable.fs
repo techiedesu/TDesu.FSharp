@@ -138,6 +138,23 @@ module Disposable =
                 )
                 :: actions
 
+        /// <summary>
+        /// Forgets every cleanup registered so far without running it: what they guarded now has another owner.
+        /// Call it last on the success path, so that any earlier exit, including a cancelled or failed task,
+        /// still cleans up. Cleanups added afterwards run as usual.
+        /// </summary>
+        /// <example>
+        /// <code>
+        /// use rollback = Disposable.deferStack ()
+        /// let account = openAccount ()
+        /// rollback.AddDisposable account
+        /// let session = createSession account // if this throws, account is disposed
+        /// rollback.Dismiss()
+        /// session
+        /// </code>
+        /// </example>
+        member _.Dismiss() = actions <- []
+
         interface IDisposable with
             member _.Dispose() =
                 // Captured and cleared before running: a second Dispose() call then sees an empty

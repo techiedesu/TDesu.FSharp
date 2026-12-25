@@ -458,6 +458,7 @@ Env.requireVar "DATABASE_URL"  // throws if missing
 use cleanup = Disposable.deferStack ()
 cleanup.AddDisposable(connection)
 cleanup.Add(fun () -> log.Info("done"))
+// cleanup.Dismiss() as the last step of a successful setup keeps everything registered so far alive
 
 // Crash-safe replace: temporary file, flush to disk, move over; a failure deletes the temporary file.
 // File.createNew uses default permissions; pass your own opener to restrict them
