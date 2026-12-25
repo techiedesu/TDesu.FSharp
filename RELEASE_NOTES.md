@@ -1,3 +1,10 @@
+## Unreleased
+
+### Added
+- `File.writeAtomic` / `File.writeAtomicAsync`: replace a file through a flushed temporary file and an
+  overwriting move; a failure or cancellation deletes the temporary file and keeps the original exception.
+  `File.createNew` is the default opener; pass your own to set permissions.
+
 ## 3.0.1
 
 ### Fixed

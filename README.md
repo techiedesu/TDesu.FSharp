@@ -459,6 +459,11 @@ use cleanup = Disposable.deferStack ()
 cleanup.AddDisposable(connection)
 cleanup.Add(fun () -> log.Info("done"))
 
+// Crash-safe replace: temporary file, flush to disk, move over; a failure deletes the temporary file.
+// File.createNew uses default permissions; pass your own opener to restrict them
+File.writeAtomic File.createNew "state.json" bytes
+do! File.writeAtomicAsync File.createNew "state.json" (ReadOnlyMemory bytes) ct
+
 // Temporary file that auto-deletes
 use tfs = new TemporaryFileStream()
 tfs.Write(data, 0, data.Length)

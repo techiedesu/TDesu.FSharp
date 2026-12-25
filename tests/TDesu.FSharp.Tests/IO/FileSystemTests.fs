@@ -1,9 +1,112 @@
 namespace TDesu.FSharp.Tests
 
 open System
+open System.IO
+open System.Threading
 open NUnit.Framework
 open TDesu.FSharp.Operators
 open TDesu.FSharp.IO
+
+/// Writes half of what it is given, then fails or cancels.
+type private InterruptedStream(path: string, interrupt: unit -> unit) =
+    inherit FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+
+    override _.Write(buffer: byte[], offset: int, count: int) =
+        base.Write(buffer, offset, count / 2)
+        interrupt ()
+
+    override _.WriteAsync(buffer: ReadOnlyMemory<byte>, _: CancellationToken) =
+        base.Write(buffer.Span.Slice(0, buffer.Length / 2))
+        interrupt ()
+        Threading.Tasks.ValueTask()
+
+[<TestFixture>]
+type FileWriteAtomicTests() =
+
+    let withDirectory (test: string -> unit) =
+        let dir, cleanup = Disposable.tempDir ()
+
+        try
+            test dir
+        finally
+            cleanup.Dispose()
+
+    let files dir =
+        System.IO.Directory.GetFiles dir |> Array.map System.IO.Path.GetFileName
+
+    [<Test>]
+    member _.``creates a missing file and then replaces it with shorter content``() =
+        withDirectory (fun dir ->
+            let path = System.IO.Path.Combine(dir, "state")
+
+            File.writeAtomic File.createNew path [| 1uy; 2uy; 3uy |]
+            equals (System.IO.File.ReadAllBytes path) [| 1uy; 2uy; 3uy |]
+
+            (File.writeAtomicAsync File.createNew path (ReadOnlyMemory [| 9uy |]) CancellationToken.None)
+                .GetAwaiter()
+                .GetResult()
+
+            equals (System.IO.File.ReadAllBytes path) [| 9uy |]
+            equals (files dir) [| "state" |]
+        )
+
+    [<Test>]
+    member _.``a failed write keeps the old file, deletes the temporary one and reports the write failure``() =
+        withDirectory (fun dir ->
+            let path = System.IO.Path.Combine(dir, "state")
+            System.IO.File.WriteAllBytes(path, [| 7uy |])
+
+            let failing (temporary: string) =
+                new InterruptedStream(temporary, fun () -> raise (IOException "disk full")) :> FileStream
+
+            let error =
+                Assert.Throws<IOException>(fun () -> File.writeAtomic failing path [| 1uy; 2uy |])
+
+            equals error.Message "disk full"
+            equals (System.IO.File.ReadAllBytes path) [| 7uy |]
+            equals (files dir) [| "state" |]
+        )
+
+    [<Test>]
+    member _.``a failed move deletes the temporary file``() =
+        withDirectory (fun dir ->
+            let path = System.IO.Path.Combine(dir, "occupied")
+            %System.IO.Directory.CreateDirectory path
+
+            %Assert.Catch(fun () -> File.writeAtomic File.createNew path [| 1uy |])
+
+            equals (files dir) [||]
+        )
+
+    [<Test>]
+    member _.``cancellation during the write keeps the old file and leaves no temporary file``() =
+        withDirectory (fun dir ->
+            let path = System.IO.Path.Combine(dir, "state")
+            System.IO.File.WriteAllBytes(path, [| 7uy |])
+            use cts = new CancellationTokenSource()
+
+            let cancelling (temporary: string) =
+                new InterruptedStream(temporary, fun () -> cts.Cancel()) :> FileStream
+
+            %Assert.CatchAsync<OperationCanceledException>(fun () ->
+                File.writeAtomicAsync cancelling path (ReadOnlyMemory [| 1uy; 2uy |]) cts.Token
+            )
+
+            equals (System.IO.File.ReadAllBytes path) [| 7uy |]
+            equals (files dir) [| "state" |]
+        )
+
+    [<Test>]
+    member _.``a temporary path that already exists is not deleted``() =
+        withDirectory (fun dir ->
+            let foreign = System.IO.Path.Combine(dir, "foreign")
+            System.IO.File.WriteAllBytes(foreign, [| 5uy |])
+            let path = System.IO.Path.Combine(dir, "state")
+
+            %Assert.Throws<IOException>(fun () -> File.writeAtomic (fun _ -> File.createNew foreign) path [| 1uy |])
+
+            equals (files dir) [| "foreign" |]
+        )
 
 [<TestFixture>]
 type FileDeleteTests() =
