@@ -110,6 +110,7 @@ Union.caseNames<Status> ()           // [| "Active"; "Suspended" |]
 "a,b,c"       |> String.split ","            // [|"a";"b";"c"|]
 "hello world" |> String.replace "world" "F#" // "hello F#"
 "long text"   |> String.truncate 4           // "long"
+"héllo"       |> String.tryUtf8ByteCount     // ValueSome 6; ValueNone for an unpaired surrogate
 ["a";"b";"c"] |> String.join ", "            // "a, b, c"
 "hello"       |> String.toOption             // Some "hello"
 ""            |> String.toOption             // None

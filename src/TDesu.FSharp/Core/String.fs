@@ -306,6 +306,57 @@ module String =
             str.Substring(0, maxLen)
 
     /// <summary>
+    /// The number of bytes <paramref name="str"/> takes in UTF-8, or <c>ValueNone</c> when it is null or holds an
+    /// unpaired surrogate, which UTF-8 cannot represent.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="System.Text.Encoding.UTF8"/> counts an unpaired surrogate as the three bytes of U+FFFD, and a
+    /// strict <see cref="System.Text.UTF8Encoding"/> throws; this answers without either and without allocating.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// match String.tryUtf8ByteCount userInput with
+    /// | ValueSome bytes when bytes &lt;= 255 -> accept userInput
+    /// | _ -> reject ()
+    /// </code>
+    /// </example>
+    /// <exception cref="System.OverflowException">When the count exceeds <see cref="System.Int32.MaxValue"/>.</exception>
+    /// <param name="str">The string to measure.</param>
+    let tryUtf8ByteCount (str: string) : int voption =
+        if isNull str then
+            ValueNone
+        else
+            let mutable bytes = 0
+            let mutable i = 0
+            let mutable valid = true
+
+            while valid && i < str.Length do
+                let c = str[i]
+
+                let width =
+                    if c < '\u0080' then
+                        1
+                    elif c < '\u0800' then
+                        2
+                    elif not (System.Char.IsSurrogate c) then
+                        3
+                    elif
+                        System.Char.IsHighSurrogate c
+                        && i + 1 < str.Length
+                        && System.Char.IsLowSurrogate str[i + 1]
+                    then
+                        i <- i + 1
+                        4
+                    else
+                        valid <- false
+                        0
+
+                bytes <- Checked.(+) bytes width
+                i <- i + 1
+
+            if valid then ValueSome bytes else ValueNone
+
+    /// <summary>
     /// Joins a sequence of strings with the given separator.
     /// Null-hardened: a <c>null</c> <paramref name="values"/> sequence is treated as empty, returning
     /// <see cref="System.String.Empty"/> instead of throwing (per the "null collection = empty" policy).
