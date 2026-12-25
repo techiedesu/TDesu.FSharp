@@ -57,6 +57,7 @@
         <Compile Include="Hashing\EqualityComparerTests.fs" />
         <Compile Include="Builders\BuilderTests.fs" />
         <Compile Include="Properties\PropertyTests.fs" />
+        <Compile Include="Regressions\Release310Tests.fs" />
     </ItemGroup>
 
     <ItemGroup>
