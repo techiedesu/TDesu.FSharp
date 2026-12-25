@@ -600,25 +600,27 @@ type NonPublicUnionTests() =
 [<TestFixture>]
 type SmallFixTests() =
 
+    // Named in the stack trace, so an optimized build must not inline it.
+    [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+    static member private FailingCleanup() : unit = raise (InvalidDataException "cleanup")
+
     [<Test>]
     member _.``regionEquals rejects a negative length``() =
         %Assert.Throws<ArgumentOutOfRangeException>(fun () -> Bytes.regionEquals [| 1uy |] 0 [| 2uy |] 0 -1 |> ignore)
 
     [<Test>]
     member _.``disposal keeps the stack trace of the only failure``() =
-        let failingCleanup () = raise (InvalidDataException "cleanup")
-
         let stack = Disposable.deferStack ()
-        stack.Add failingCleanup
+        stack.Add SmallFixTests.FailingCleanup
 
         let fromStack =
             Assert.Throws<InvalidDataException>(fun () -> (stack :> IDisposable).Dispose())
 
-        let combined = Disposable.combine [ Disposable.create failingCleanup ]
+        let combined = Disposable.combine [ Disposable.create SmallFixTests.FailingCleanup ]
         let fromCombine = Assert.Throws<InvalidDataException>(fun () -> combined.Dispose())
 
-        isTrue (fromStack.StackTrace.Contains "failingCleanup")
-        isTrue (fromCombine.StackTrace.Contains "failingCleanup")
+        isTrue (fromStack.StackTrace.Contains "FailingCleanup")
+        isTrue (fromCombine.StackTrace.Contains "FailingCleanup")
 
     [<Test>]
     member _.``copyUpTo clears the pooled buffer it used``() =

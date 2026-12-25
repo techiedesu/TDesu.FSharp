@@ -29,6 +29,10 @@ jobs:
       - name: Test
         run: dotnet test --no-build --verbosity normal
 
+      # What release.yml tests before it publishes; an optimized build can behave differently.
+      - name: Test the release build
+        run: dotnet test -c Release -p:ContinuousIntegrationBuild=true --verbosity normal
+
       - name: Check formatting
         run: |
           dotnet tool restore
