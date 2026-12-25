@@ -9,17 +9,18 @@ open System.Threading
 open System.Threading.Tasks
 
 /// <summary>
-/// Bounded stream copy utilities.
+/// Bounded stream copy and read utilities.
 /// </summary>
 [<RequireQualifiedAccess>]
 module Stream =
     /// <summary>
-    /// The outcome of <see cref="copyUpTo"/> when the source produced more bytes than the configured limit.
+    /// The outcome of <see cref="copyUpTo"/> and <c>readUpTo</c> when the source produced more bytes than the
+    /// configured limit.
     /// </summary>
     type MaxBytesExceeded = {
         /// The configured maximum number of bytes <see cref="copyUpTo"/> was allowed to read.
         MaxBytes: int64
-        /// The number of bytes actually written to the destination before the limit was hit.
+        /// The number of bytes actually written to the destination (or buffer) before the limit was hit.
         BytesWritten: int64
     }
 
@@ -115,4 +116,63 @@ module Stream =
                         Ok written
             finally
                 System.Buffers.ArrayPool<byte>.Shared.Return(buffer)
+        }
+
+    /// <summary>
+    /// Reads the rest of <paramref name="source"/> into an array, returning <c>Error</c> once it holds more than
+    /// <paramref name="maxBytes"/> bytes. For HTTP bodies and files whose declared length cannot be trusted.
+    /// </summary>
+    /// <remarks>
+    /// Reads as <see cref="copyUpTo"/> does. A seekable source that already reports more than
+    /// <paramref name="maxBytes"/> remaining is rejected without being read; one that reports its length
+    /// correctly is read into a single array of that size. The caller keeps ownership of the source.
+    /// </remarks>
+    /// <exception cref="System.ArgumentNullException">When <paramref name="source"/> is null.</exception>
+    /// <exception cref="System.ArgumentOutOfRangeException">When <paramref name="maxBytes"/> is negative.</exception>
+    /// <param name="maxBytes">The maximum number of bytes to accept.</param>
+    /// <param name="cancellationToken">Token observed on every read.</param>
+    /// <param name="source">The stream to read from.</param>
+    let readUpTo
+        (maxBytes: int64)
+        (cancellationToken: CancellationToken)
+        (source: Stream)
+        : Task<Result<byte[], MaxBytesExceeded>> =
+        if isNull source then
+            nullArg (nameof source)
+
+        Guard.notNegative (nameof maxBytes) maxBytes
+
+        task {
+            let remaining =
+                if source.CanSeek then
+                    source.Length - source.Position
+                else
+                    0L
+
+            if remaining > maxBytes then
+                return
+                    Error {
+                        MaxBytes = maxBytes
+                        BytesWritten = 0L
+                    }
+            else
+                // A stream's Length is a hint; past Int32 the buffer grows as data actually arrives.
+                let capacity =
+                    if remaining > 0L && remaining <= int64 Int32.MaxValue then
+                        int remaining
+                    else
+                        0
+
+                use buffer = new MemoryStream(capacity)
+
+                match! copyUpTo maxBytes buffer cancellationToken source with
+                | Error exceeded -> return Error exceeded
+                | Ok _ ->
+                    return
+                        Ok(
+                            if buffer.Length = int64 buffer.Capacity then
+                                buffer.GetBuffer()
+                            else
+                                buffer.ToArray()
+                        )
         }

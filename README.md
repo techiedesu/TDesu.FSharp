@@ -468,6 +468,9 @@ do! File.writeAtomicAsync File.createNew "state.json" (ReadOnlyMemory bytes) ct
 use tfs = new TemporaryFileStream()
 tfs.Write(data, 0, data.Length)
 
+// Bounded read into an array -- the same cap, without bringing your own destination
+let! body = source |> Stream.readUpTo (1024L * 1024L) ct   // Result<byte[], Stream.MaxBytesExceeded>
+
 // Bounded stream copy -- stops instead of reading an unbounded body
 task {
     match! source |> Stream.copyUpTo (10L * 1024L * 1024L) destination ct with

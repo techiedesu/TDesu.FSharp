@@ -10,6 +10,15 @@ open TDesu.FSharp.Operators
 open TDesu.FSharp.IO
 open TDesu.FSharp.Tasks
 
+/// A body whose length is unknown, delivered in small pieces.
+type private ForwardOnlyStream(payload: byte[]) =
+    inherit MemoryStream(payload)
+
+    override _.CanSeek = false
+
+    override _.ReadAsync(buffer: Memory<byte>, ct: CancellationToken) =
+        base.ReadAsync(buffer.Slice(0, min buffer.Length 4096), ct)
+
 /// A disposable that records how many times it was disposed, and optionally throws.
 type private Spy(name: string, throwOnDispose: bool) =
     let mutable count = 0
@@ -291,6 +300,42 @@ type StreamCopyUpToTests() =
         | Ok written -> Assert.Fail($"expected Error, got Ok {written}")
 
         equals source.Position 11L
+
+    [<Test>]
+    member _.``readUpTo returns exactly the bytes up to and including the limit``() =
+        // ARRANGE: larger than the copy buffer, so it takes several reads
+        let payload = Array.init 200_000 byte
+        use forwardOnly = new ForwardOnlyStream(payload)
+        use seekable = new MemoryStream(payload)
+        seekable.Position <- 5L
+
+        // ACT / ASSERT
+        isOk payload (Stream.readUpTo 200_000L CancellationToken.None forwardOnly |> Task.getResult)
+        isOk payload[5..] (Stream.readUpTo 199_995L CancellationToken.None seekable |> Task.getResult)
+
+    [<Test>]
+    member _.``readUpTo rejects a source one byte over the limit, seekable or not``() =
+        // ARRANGE
+        use forwardOnly = new ForwardOnlyStream(Array.zeroCreate 11)
+        use seekable = new MemoryStream(Array.zeroCreate<byte> 11)
+
+        // ACT / ASSERT
+        isError (Stream.readUpTo 10L CancellationToken.None forwardOnly |> Task.getResult)
+        isError (Stream.readUpTo 10L CancellationToken.None seekable |> Task.getResult)
+        equals seekable.Position 0L
+
+    [<Test>]
+    member _.``readUpTo of an empty source is an empty array and a cancelled token cancels``() =
+        // ARRANGE
+        use empty = new ForwardOnlyStream([||])
+        use pending = new ForwardOnlyStream([| 1uy |])
+
+        // ACT / ASSERT
+        isOk Array.empty<byte> (Stream.readUpTo 0L CancellationToken.None empty |> Task.getResult)
+
+        %Assert.CatchAsync<OperationCanceledException>(fun () ->
+            Stream.readUpTo 10L (CancellationToken true) pending :> Task
+        )
 
     [<Test>]
     member _.``a negative maxBytes is rejected instead of silently reporting Ok without reading anything``() =
