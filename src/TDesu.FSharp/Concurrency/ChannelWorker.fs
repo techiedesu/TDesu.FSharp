@@ -51,7 +51,8 @@ module ChannelWorker =
     /// </summary>
     /// <remarks>
     /// Items posted after cancellation are silently ignored.
-    /// Items already queued at cancellation time may not be processed.
+    /// Items already queued at cancellation time may not be processed. The handler never runs on the caller's
+    /// <see cref="System.Threading.SynchronizationContext"/>: started from a UI thread, it runs on the thread pool.
     /// </remarks>
     /// <param name="handler">Async function to process each item.</param>
     /// <param name="onError">Called when handler throws. If this also throws, the exception is swallowed.</param>
@@ -61,7 +62,7 @@ module ChannelWorker =
         let signal = new SemaphoreSlim(0)
 
         let workerTask =
-            task {
+            backgroundTask {
                 try
                     try
                         while not ct.IsCancellationRequested do
@@ -153,7 +154,8 @@ module ChannelWorker =
     /// <remarks>
     /// Cancelling <paramref name="ct"/> abandons the queue: the worker stops as soon as the handler
     /// in progress returns, and items still queued may never be processed. Call
-    /// <see cref="Complete"/> instead for a shutdown that drains them first.
+    /// <see cref="Complete"/> instead for a shutdown that drains them first. The handler never runs on the
+    /// caller's <see cref="System.Threading.SynchronizationContext"/>.
     /// </remarks>
     /// <param name="capacity">Maximum number of items the queue holds at once.</param>
     /// <param name="handler">Async function to process each item.</param>
@@ -179,7 +181,7 @@ module ChannelWorker =
         let registration = ct.Register(fun () -> channel.Writer.TryComplete() |> ignore)
 
         let workerTask =
-            task {
+            backgroundTask {
                 try
                     try
                         let mutable running = true
