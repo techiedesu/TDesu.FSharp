@@ -40,6 +40,11 @@ jobs:
       - name: Examples
         run: dotnet fsi manage.fsx examples
 
+      # fsdocs publishes a tutorial that does not compile without complaint. It runs against the Release
+      # build that the examples step made.
+      - name: Tutorial
+        run: dotnet fsi docs/tutorial.fsx
+
       - name: Build docs
         run: |
           dotnet tool restore

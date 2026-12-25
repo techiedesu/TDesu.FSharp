@@ -1,16 +1,65 @@
-## Unreleased
+## 3.1.0
+
+### Regressions since 3.0.1 and behaviour changes: read before upgrading
+Two regressions that 3.0.1 introduced are fixed. Upgrade from 3.0.1 if you use either:
+- `Memoize.create` and `withTtl` kept an exception thrown by `f` for the life of the process, so one transient
+  failure made the key unusable. A failed computation is no longer cached.
+- `TemporaryFileStream()` created a file readable by every local user on Unix (`0644` under the usual umask).
+  It is `0600` again.
+
+Code that relied on the old behaviour sees these changes:
+- `ChannelWorker.start`/`startBounded` handlers and `PeriodicTimer` actions no longer run on the caller's
+  `SynchronizationContext`. Started from a UI thread, they run on the thread pool and have to post to the UI.
+- `TaskGroup.WaitAll` throws `OperationCanceledException` when the parent token was canceled; it used to
+  report success with the work abandoned.
+- `Retry.withBackoff`, `withDelay` and `tryWithBackoff`: once your token is canceled, a cancellation seen
+  through a token linked to it ends the task `Canceled`, not `InvalidOperationException` (or `Error`).
+- `Timeout.after`/`afterLinked` report `TimeoutException` for work that observes the deadline through a token
+  of its own. The price: an unrelated cancellation raised after the deadline has passed is reported as a
+  timeout too.
+- `ChannelWorker` `PostAsync` canceled by its caller throws with the caller's token.
+- `CircuitBreaker` does not count canceled calls as failures (an `HttpClient` timeout still counts), and only
+  the half-open probe can close or reopen it.
+- `PeriodicTimer.start`, `startCounted` and `startImmediate` reject an interval above 49.7 days, which used to
+  spin or fault; an interval under 1 ms no longer keeps the calling thread.
+- `SlidingWindowLimiter(maxRequests, window)` measures time with a monotonic clock instead of the system time.
+- `Guard.positive`, `notNegative` and `inRange` reject NaN.
+- `Parse.Int` and `Parse.Int64` parse with the invariant culture, as `Int32.tryParse` has since 3.0.0.
+- `CollectionComparer.forList` compares elements as its hash does: lists holding distinct arrays of equal
+  content are no longer equal, and a list holding `nan` equals itself.
+- `Bytes.regionEquals` throws for a negative length instead of returning `true`.
 
 ### Added
-- The package now carries a `net10.0` build beside `netstandard2.1`, with the same dependency floors.
-- `File.writeAtomic`, `File.writeAtomicAsync`, `File.createNew`, `File.createNewWith` (`net10.0` build only):
-  replace a file through a flushed temporary file and an overwriting rename. `netstandard2.1` has no
-  atomic primitive for that (`File.Replace` leaves the destination missing to concurrent readers on
-  Windows), so these functions do not exist there.
+- A `net10.0` build beside `netstandard2.1`. It needs only `FSharp.Core`.
+- `File.writeAtomic`, `writeAtomicAsync`, `writeAtomicWith`, `createNew`, `createNewWith` (`net10.0` only):
+  replace a file through a flushed temporary file and an overwriting rename. `writeAtomicWith` streams the
+  content and keeps the old file unless the writer returns `Ok`. A rename Windows refuses because the file is
+  open is retried for 127 ms. The new file has its own permissions; the README shows how to keep the old ones.
+  `netstandard2.1` has no atomic primitive for this, so these functions do not exist there.
+- `AsyncGate` and `KeyedGate<'Key>`: async locks, global or per key, that keep call order, do not resume on the
+  caller's `SynchronizationContext` and forget idle keys.
+- `Retry.onError`: retry an operation returning `Result`, with the decision and the delay chosen per error.
+- `TDesu.FSharp.Json.JsonElement.tryProperty`/`tryString`/`tryInt64` (`net10.0` only): read untrusted JSON
+  without the exceptions the `System.Text.Json` "Try" methods throw.
+- `BoundedDict.TryAdd`: add only when absent, evicting the oldest.
 - `Stream.readUpTo`: read a stream into an array, or `Error` once it holds more than the given bytes.
 - `Disposable.DeferStack.Dismiss`: forget the registered cleanups once ownership has moved on, so a
   `DeferStack` can roll back a half-built object, including in `task { }`, where `reraise` is unavailable.
 - `String.tryUtf8ByteCountV`: the UTF-8 size of a string, or `ValueNone` for null or an unpaired surrogate,
   without the exception a strict encoder throws.
+
+### Fixed
+- `Memoize`, `SingleFlight` and `KeyedGate` accept `unit` and `None` as keys.
+- `Union.caseName`/`caseNames` work for internal unions and unions with a private representation, and for
+  struct unions in trimmed applications.
+- `PeriodicTimer.run` shortens a pause longer than a timer can hold instead of faulting.
+- `CircuitBreaker` with `Cooldown = TimeSpan.MaxValue` stays open; it never opened.
+- `Retry.backoffDelay` with a zero base delay no longer throws for a large attempt number.
+- `Disposable.combine` and `DeferStack` keep the stack trace of a single failure.
+- `ValueStringBuilder.Append` of the builder's own span is safe while the buffer grows.
+- `Stream.copyUpTo` clears its pooled buffer before returning it.
+- The package no longer references `Microsoft.SourceLink.GitHub`, whose dependency has a security advisory;
+  the .NET SDK provides SourceLink.
 
 ## 3.0.1
 

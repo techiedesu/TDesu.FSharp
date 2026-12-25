@@ -3,7 +3,10 @@
 open System
 open TDesu.FSharp
 open TDesu.FSharp.Buffers
+open TDesu.FSharp.Collections
+open TDesu.FSharp.Concurrency
 open TDesu.FSharp.Hashing
+open TDesu.FSharp.IO
 open TDesu.FSharp.Resilience
 (**
 # TDesu.FSharp Tutorial

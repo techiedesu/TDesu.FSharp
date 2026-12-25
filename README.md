@@ -7,7 +7,7 @@
 
 Practical F# utility library. Extends FSharp.Core with the functions you keep rewriting.
 
-No Haskell jargon. Clear names. Inline everything.
+No Haskell jargon. Clear names.
 
 ## Install
 
@@ -17,7 +17,7 @@ dotnet add package TDesu.FSharp
 
 Published versions 3.0.0 and 3.0.1 supply a `netstandard2.1` asset and declare `FSharp.Core >= 10.0.103` and `System.Threading.Channels >= 10.0.11`. Channels backs the public `ChannelWorker` helpers. A compatible target framework can satisfy a declared dependency from its shared framework; the package metadata still includes that dependency.
 
-From 3.1.0 the package also has a `net10.0` asset, which needs only `FSharp.Core` (Channels is part of the framework). `File.writeAtomic` and its companions exist only there.
+From 3.1.0 the package also has a `net10.0` asset, which needs only `FSharp.Core` (Channels is part of the framework). `File.writeAtomic` and its companions, and `TDesu.FSharp.Json`, exist only there.
 
 ## Modules
 
@@ -111,7 +111,7 @@ Union.caseNames<Status> ()           // [| "Active"; "Suspended" |]
 "  padded  "  |> String.trim                 // "padded"
 "a,b,c"       |> String.split ","            // [|"a";"b";"c"|]
 "hello world" |> String.replace "world" "F#" // "hello F#"
-"long text"   |> String.truncate 4           // "long"
+"long text"   |> String.truncate 4           // "long"; never cuts a surrogate pair in half
 "héllo"       |> String.tryUtf8ByteCountV     // ValueSome 6; ValueNone for an unpaired surrogate
 ["a";"b";"c"] |> String.join ", "            // "a, b, c"
 "hello"       |> String.toOption             // Some "hello"
@@ -203,6 +203,9 @@ task { return riskyOp() } |> Task.catch       // Task<Result<_, exn>>
 
 // Fire-and-forget with error handler
 Task.fireAndForget (fun ex -> log.Error(ex)) (fun () -> sendEmail())
+
+// Poll until true or out of time -- for tests and start-up checks
+let! ready = Task.waitUntil (TimeSpan.FromSeconds 5.) (fun () -> server.IsListening)
 
 // Throttled parallelism
 Task.parallelThrottle 5 urls ct (fun url -> httpClient.GetAsync(url, ct))
@@ -378,6 +381,19 @@ counter.Increment()
 // Bounded collections (auto-evict oldest)
 let cache = BoundedDict<string, int>(100)
 cache.Set("key", 42)
+cache.TryAdd("key", 43) // false: already there -- a window for dropping duplicates
+
+// A linked token source with its own deadline
+use deadline = CancellationToken.linked (TimeSpan.FromSeconds 10.) ct
+
+// Async locks: one at a time, in call order, never on the caller's SynchronizationContext. Not reentrant.
+let writes = AsyncGate()
+do! writes.Run(ct, fun () -> saveState state)
+
+let chats = KeyedGate<int64>() // one gate per key; a key takes memory only while in use
+do! chats.Run(chatId, ct, fun () -> updateChat chatId)
+// ValueNone when the turn does not come in time (TimeSpan.Zero: only if free)
+let! synced = chats.TryRun(chatId, TimeSpan.FromSeconds 10., ct, fun () -> syncChat chatId)
 
 // One-shot signal
 let signal = Signal()
@@ -430,6 +446,17 @@ open TDesu.FSharp.Resilience
 let! result = Retry.withBackoff 3 (TimeSpan.FromMilliseconds 500.0) ct (fun () ->
     httpClient.GetAsync(url))
 
+// Retry a Result: you decide which errors are worth it and how long to wait
+let! response =
+    Retry.onError
+        (fun attempt error ->
+            match error with
+            | RateLimited serverDelay when attempt < 5 ->
+                ValueSome(max (Retry.backoffDelay (TimeSpan.FromSeconds 1.) attempt) serverDelay)
+            | _ -> ValueNone)
+        ct
+        (fun ct -> send request ct)
+
 // Circuit breaker
 let breaker = CircuitBreaker.create { Threshold = 5; Cooldown = TimeSpan.FromSeconds 30.0 }
 let! data = breaker.Run(fun () -> callExternalApi())
@@ -442,11 +469,13 @@ let! data = Timeout.afterLinked (TimeSpan.FromSeconds 10.0) ct (fun ct ->
 let cachedFetch = Memoize.withTtlAsync (TimeSpan.FromMinutes 5.0) fetchExpensiveData
 
 // Saga (transactional orchestration with compensation)
-let! result = Saga.run [
+let steps = [
     Saga.step "create-order" createOrder compensateOrder
     Saga.step "charge-payment" chargePayment refundPayment
     Saga.step "send-email" sendEmail (fun _ -> Task.singleton ())
-] initialCtx
+]
+
+let! outcome = Saga.run steps initialCtx
 ```
 
 ### I/O & Disposable
@@ -469,6 +498,12 @@ File.writeAtomic File.createNew "state.json" bytes
 let ownerOnly = File.createNewWith (UnixFileMode.UserRead ||| UnixFileMode.UserWrite)
 do! File.writeAtomicAsync ownerOnly "state.json" ct (ReadOnlyMemory bytes)
 
+// The same for content that is streamed: the file is replaced only if the writer returns Ok,
+// here only if the whole download arrived and fits
+let! saved =
+    File.writeAtomicWith File.createNew "avatar.png" ct (fun file ct ->
+        Stream.copyUpTo (5L * 1024L * 1024L) file ct body)
+
 // Temporary file that auto-deletes
 use tfs = new TemporaryFileStream()
 tfs.Write(data, 0, data.Length)
@@ -482,6 +517,40 @@ task {
     | Ok bytesWritten -> log.Info($"wrote {bytesWritten} bytes")
     | Error e -> log.Error($"payload too large: wrote {e.BytesWritten} of {e.MaxBytes} allowed bytes")
 } |> ignore
+```
+
+**An atomic write resets permissions.** The result is the new temporary file, so it has the permissions its
+opener gave it (`File.createNew`: the umask default, which can widen a `0600` secret to `0644`); ownership and
+the Windows ACL of the replaced file are not carried over. For a secret use `File.createNewWith`. To keep
+whatever Unix mode the target already has:
+
+```fsharp
+let keepingMode (target: string) (temporary: string) =
+    if OperatingSystem.IsWindows() || not (System.IO.File.Exists target) then
+        File.createNew temporary
+    else
+        let mode = System.IO.File.GetUnixFileMode target
+        let stream = File.createNewWith mode temporary // never wider than the target
+        System.IO.File.SetUnixFileMode(temporary, mode) // restores what the umask removed
+        stream
+
+File.writeAtomic (keepingMode path) path bytes
+```
+
+On Windows a rename onto a file that another handle has open is refused. It is retried for 127 ms; a handle held
+longer makes the call fail and leaves the old file.
+
+### JSON from others (net10.0 build only)
+
+`TryGetProperty` and `TryGetInt64` throw for a value of another kind, and one property name that is not valid
+UTF-16 (an escaped lone surrogate) makes `TryGetProperty` throw for every other name in that object. These
+readers answer `ValueNone` instead:
+
+```fsharp
+open TDesu.FSharp.Json
+
+let sender = event |> JsonElement.tryProperty "sender" |> ValueOption.bind JsonElement.tryString
+let age = event |> JsonElement.tryProperty "age" |> ValueOption.bind JsonElement.tryInt64
 ```
 
 ### Bytes & ArrayPool
@@ -600,9 +669,9 @@ fake.Advance(TimeSpan.FromHours 1.0)
 ## Design Principles
 
 - **Idiomatic F#** -- follows FSharp.Core naming: `map`, `bind`, `iter`, `tryX`, `ofX`, `toX`
-- **Inline everything** -- zero-cost abstractions via `[<InlineIfLambda>]`
+- **Cheap helpers are inline** -- small functions use `inline` and `[<InlineIfLambda>]`
 - **Declared dependencies** -- FSharp.Core and System.Threading.Channels; published package metadata defines their minimum versions
-- **XML docs on all public APIs** -- works with IDE tooltips and [fsdocs](https://techiedesu.github.io/TDesu.FSharp/)
+- **XML docs** -- for IDE tooltips and [fsdocs](https://techiedesu.github.io/TDesu.FSharp/)
 
 ## License
 
