@@ -2,16 +2,16 @@ namespace TDesu.FSharp.IO
 
 open System
 open System.IO
+open System.Runtime.InteropServices
 open System.Threading
 open System.Threading.Tasks
 
 /// A Stream backed by a temporary file that is deleted on Dispose (unless opted out). When
-/// tempFileName is omitted, the backing file is created atomically: a candidate path is
-/// generated internally and opened with FileMode.CreateNew, which fails instead of succeeding if
-/// anything already exists there (a leftover file, or a symlink planted at a guessed name),
-/// instead of the alternative of calling Path.GetTempFileName and reopening that same path in a
-/// second call, which would leave a window for another process to delete or replace the path
-/// before the reopen. When tempFileName is supplied explicitly, it is opened exactly as any other
+/// tempFileName is omitted, the file is new and its own: on Unix it is created by
+/// Path.GetTempFileName, readable and writable by its owner only, and reopened (the sticky temporary
+/// directory keeps other users from replacing it in between); on Windows a random name is opened with
+/// FileMode.CreateNew, which fails instead of opening anything that already exists there.
+/// When tempFileName is supplied explicitly, it is opened exactly as any other
 /// FileStream would open it, including following a symlink/reparse point at that path --
 /// netstandard2.1 has no portable way to refuse that (it needs platform-specific flags no
 /// FileOptions value exposes), so never derive an explicit tempFileName from untrusted input.
@@ -46,7 +46,23 @@ type TemporaryFileStream(?tempFileName, ?doNotDeleteFileAfterDispose) =
             with :? IOException when attemptsLeft > 0 ->
                 attempt (attemptsLeft - 1)
 
-        attempt 4
+        if RuntimeInformation.IsOSPlatform OSPlatform.Windows then
+            attempt 4
+        else
+            // mkstemp creates the file readable by its owner only, which netstandard2.1 cannot ask FileStream
+            // for. Reopening it is safe: /tmp is sticky, so no other user can replace it in between.
+            let reserved = System.IO.Path.GetTempFileName()
+            let mutable opened = false
+
+            try
+                let stream =
+                    new FileStream(reserved, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 4096, fileOptions)
+
+                opened <- true
+                reserved, stream
+            finally
+                if not opened then
+                    File.Delete reserved
 
     let path, file =
         match tempFileName with
