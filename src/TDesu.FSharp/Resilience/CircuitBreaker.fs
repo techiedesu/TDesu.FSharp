@@ -3,6 +3,7 @@ namespace TDesu.FSharp.Resilience
 open System
 open System.Diagnostics
 open System.Runtime.ExceptionServices
+open System.Threading
 open System.Threading.Tasks
 
 /// <summary>
@@ -53,13 +54,6 @@ module CircuitBreaker =
             longestTicks
         else
             int64 ticks
-
-    /// True when a call ended because it was canceled, which says nothing about the dependency's health.
-    /// An <c>HttpClient</c> timeout is also a cancellation, but carries a <c>TimeoutException</c> and counts.
-    let private isCancellation (ex: exn) =
-        match ex with
-        | :? OperationCanceledException as oce -> not (oce.InnerException :? TimeoutException)
-        | _ -> false
 
     /// Re-raises <paramref name="ex"/> with its original stack trace intact, usable where an
     /// expression of type <c>'a</c> is required (a <c>task</c> exception handler cannot use F#'s
@@ -130,19 +124,45 @@ module CircuitBreaker =
         /// Runs <paramref name="f"/> through the circuit breaker.
         /// </summary>
         /// <remarks>
+        /// <para>
         /// State transitions are atomic; <paramref name="f"/> runs outside the lock. After
         /// <see cref="Config.Threshold"/> consecutive failures, the circuit opens for
         /// <see cref="Config.Cooldown"/>; the first call past the cooldown is admitted as a single
         /// probe, and every other caller is rejected until that probe resolves.
-        /// A call that ends canceled is not a failure; a canceled probe leaves the next call free to probe.
-        /// A cancellation carrying a <see cref="System.TimeoutException"/>, as an <c>HttpClient</c> timeout
-        /// does, is a failure.
+        /// </para>
+        /// <para>
+        /// Every exception is a failure, cancellations included: a dependency that hangs until its caller's
+        /// deadline cancels it is failing. Where the caller itself may abandon a call, use the overload that
+        /// takes its token, so that abandoned calls are not counted.
+        /// </para>
         /// </remarks>
         /// <exception cref="System.InvalidOperationException">
         /// Thrown when calling through an open circuit, or when a half-open probe is already in flight.
         /// </exception>
         /// <param name="f">The call to guard.</param>
-        member _.Run<'T>(f: unit -> Task<'T>) : Task<'T> =
+        member this.Run<'T>(f: unit -> Task<'T>) : Task<'T> = this.Run<'T>(CancellationToken.None, f)
+
+        /// <summary>
+        /// <see cref="Run``1(System.Func{Microsoft.FSharp.Core.Unit,System.Threading.Tasks.Task{``0}})"/> for a
+        /// call the caller may abandon: a cancellation that ends <paramref name="f"/> while
+        /// <paramref name="ct"/> is canceled is not a failure, and a probe ended that way leaves the next call
+        /// free to probe.
+        /// </summary>
+        /// <remarks>
+        /// Pass the caller's own token, not one carrying the deadline for the dependency: a call cut off by that
+        /// deadline has to count.
+        /// </remarks>
+        /// <example>
+        /// <code>
+        /// breaker.Run(request.Aborted, fun () -> Timeout.afterLinked limit request.Aborted callDependency)
+        /// </code>
+        /// </example>
+        /// <param name="ct">The token with which the caller abandons the call.</param>
+        /// <param name="f">The call to guard.</param>
+        member _.Run<'T>(ct: CancellationToken, f: unit -> Task<'T>) : Task<'T> =
+            let isAbandoned (ex: exn) =
+                ct.IsCancellationRequested && (ex :? OperationCanceledException)
+
             task {
                 match atomicCheckAndTransition () with
                 | Reject -> return invalidOp "Circuit is open"
@@ -152,8 +172,8 @@ module CircuitBreaker =
                         finishProbe (Closed 0)
                         return result
                     with ex ->
-                        // A canceled probe learned nothing: an already expired Open lets the next call probe.
-                        finishProbe (Open(Stopwatch.GetTimestamp() + (if isCancellation ex then 0L else cooldownTicks)))
+                        // An abandoned probe learned nothing: an already expired Open lets the next call probe.
+                        finishProbe (Open(Stopwatch.GetTimestamp() + (if isAbandoned ex then 0L else cooldownTicks)))
 
                         return reraiseCaptured ex
                 | RunClosed failures ->
@@ -165,7 +185,7 @@ module CircuitBreaker =
 
                         return result
                     with ex ->
-                        if not (isCancellation ex) then
+                        if not (isAbandoned ex) then
                             recordFailure ()
 
                         return reraiseCaptured ex

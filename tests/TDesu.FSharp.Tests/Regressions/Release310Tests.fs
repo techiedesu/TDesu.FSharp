@@ -428,32 +428,46 @@ type CircuitBreakerStateTests() =
         equals (await probing) 3
 
     [<Test>]
-    member _.``canceled calls do not open the circuit``() =
+    member _.``a dependency cut off by its own deadline opens the circuit``() =
         let breaker =
             CircuitBreaker.create {
                 Threshold = 2
                 Cooldown = TimeSpan.FromHours 1.
             }
 
-        failWith breaker (OperationCanceledException())
-        failWith breaker (TaskCanceledException())
+        use caller = new CancellationTokenSource()
 
-        equals (succeed breaker) 1
+        let hung () : Task<int> =
+            task {
+                use deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds 1.)
+                do! Task.Delay(Timeout.Infinite, deadline.Token)
+                return 1
+            }
+
+        %Assert.CatchAsync<OperationCanceledException>(fun () -> breaker.Run(hung) :> Task)
+        %Assert.CatchAsync<OperationCanceledException>(fun () -> breaker.Run(caller.Token, hung) :> Task)
+
+        %Assert.ThrowsAsync<InvalidOperationException>(fun () -> breaker.Run(fun () -> Task.FromResult 2) :> Task)
 
     [<Test>]
-    member _.``an HttpClient timeout still counts as a failure``() =
+    member _.``calls the caller abandoned do not open the circuit``() =
         let breaker =
             CircuitBreaker.create {
                 Threshold = 1
                 Cooldown = TimeSpan.FromHours 1.
             }
 
-        failWith breaker (TaskCanceledException("timed out", TimeoutException()))
+        use caller = new CancellationTokenSource()
+        caller.Cancel()
 
-        %Assert.ThrowsAsync<InvalidOperationException>(fun () -> breaker.Run(fun () -> Task.FromResult 2) :> Task)
+        %Assert.CatchAsync<OperationCanceledException>(fun () ->
+            breaker.Run(caller.Token, fun () -> Task.FromCanceled<int> caller.Token) :> Task
+        )
+
+        equals (succeed breaker) 1
 
     [<Test>]
-    member _.``a canceled probe leaves the next call free to probe``() =
+    member _.``an abandoned probe leaves the next call free to probe``() =
         let breaker =
             CircuitBreaker.create {
                 Threshold = 1
@@ -462,7 +476,12 @@ type CircuitBreakerStateTests() =
 
         failWith breaker (InvalidDataException())
         Thread.Sleep 400
-        failWith breaker (OperationCanceledException())
+        use caller = new CancellationTokenSource()
+        caller.Cancel()
+
+        %Assert.CatchAsync<OperationCanceledException>(fun () ->
+            breaker.Run(caller.Token, fun () -> Task.FromCanceled<int> caller.Token) :> Task
+        )
 
         equals (succeed breaker) 1
 
