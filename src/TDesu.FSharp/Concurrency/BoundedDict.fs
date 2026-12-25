@@ -33,6 +33,20 @@ type BoundedDict<'TKey, 'TValue when 'TKey: equality>(capacity: int) =
 
         dict[key] <- value
 
+    /// <summary>
+    /// Adds the key unless it is present, evicting the oldest one at capacity: a window over the last
+    /// <c>capacity</c> distinct keys, for dropping duplicates. Not thread-safe, like the rest of the type.
+    /// </summary>
+    /// <returns><c>false</c>, with nothing changed, when the key is already present.</returns>
+    /// <param name="key">The key to add.</param>
+    /// <param name="value">The value to store with it.</param>
+    member this.TryAdd(key: 'TKey, value: 'TValue) =
+        if dict.ContainsKey key then
+            false
+        else
+            this.Set(key, value)
+            true
+
     /// Tries to get a value by key.
     /// <param name="key">The key to look up.</param>
     member _.TryGet(key: 'TKey) =

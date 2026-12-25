@@ -119,6 +119,19 @@ type BoundedQueueTests() =
 type BoundedDictTests() =
 
     [<Test>]
+    member _.``TryAdd refuses a present key and evicts the oldest for a new one``() =
+        let window = BoundedDict<string, int>(2)
+        isTrue (window.TryAdd("a", 1))
+        isTrue (window.TryAdd("b", 2))
+        isFalse (window.TryAdd("a", 9))
+        equals window["a"] 1
+
+        isTrue (window.TryAdd("c", 3))
+        isTrue (window.TryAdd("a", 4))
+        isFalse (window.ContainsKey "b")
+        equals window.Count 2
+
+    [<Test>]
     member _.``respects capacity``() =
         let d = BoundedDict<string, int>(2)
         d.Set("a", 1)
