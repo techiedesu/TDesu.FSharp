@@ -118,9 +118,12 @@ type ValueStringBuilder =
             this._chars[pos] <- c
             this._pos <- pos + 1
         else
-            this.Grow(1)
+            let previous = this.Grow(1)
             this._chars[this._pos] <- c
             this._pos <- this._pos + 1
+
+            if not (isNull previous) then
+                ArrayPool<char>.Shared.Return(previous)
 
     /// <summary>Appends every character of <paramref name="value"/>, growing into the shared pool if needed.</summary>
     /// <param name="value">The characters to append.</param>
@@ -128,11 +131,19 @@ type ValueStringBuilder =
         if value.Length > 0 then
             let required = this._pos + value.Length
 
-            if required > this._chars.Length then
-                this.Grow(value.Length)
+            // value may be a view of this builder's own buffer (sb.Append(sb.AsSpan())), so the old array goes
+            // back to the pool only after the copy.
+            let previous =
+                if required > this._chars.Length then
+                    this.Grow(value.Length)
+                else
+                    null
 
             value.CopyTo(this._chars.Slice(this._pos))
             this._pos <- required
+
+            if not (isNull previous) then
+                ArrayPool<char>.Shared.Return(previous)
 
     /// <summary>Appends <paramref name="s"/>. A null string is a no-op, matching <see cref="System.Text.StringBuilder"/>.</summary>
     /// <param name="s">The string to append; null is ignored.</param>
@@ -204,20 +215,18 @@ type ValueStringBuilder =
             ArrayPool<char>.Shared.Return(toReturn)
 
     /// Grows into a new pooled array at least large enough for <paramref name="additionalCapacityBeyondPos"/>
-    /// more characters, copies the written prefix across, and returns the previous pooled
-    /// array (if any) exactly once — never the buffer <see cref="_chars"/> still points at
-    /// after this call, so a later <see cref="Dispose"/> or <see cref="Grow"/> cannot return
-    /// the same array twice.
+    /// more characters, copies the written prefix across, and hands back the previous pooled
+    /// array (or null), which the caller returns to the pool exactly once when it has finished
+    /// reading — never the buffer <see cref="_chars"/> points at after this call, so a later
+    /// <see cref="Dispose"/> or <see cref="Grow"/> cannot return the same array twice.
     /// <param name="additionalCapacityBeyondPos">The minimum extra capacity required beyond the current write position.</param>
-    member private this.Grow(additionalCapacityBeyondPos: int) =
+    member private this.Grow(additionalCapacityBeyondPos: int) : char[] =
         let newCapacity =
             max (this._pos + additionalCapacityBeyondPos) (this._chars.Length * 2)
 
         let newArray = ArrayPool<char>.Shared.Rent(newCapacity)
         this._chars.Slice(0, this._pos).CopyTo(Span<char>(newArray))
-        let toReturn = this._arrayToReturnToPool
+        let previous = this._arrayToReturnToPool
         this._chars <- Span<char>(newArray)
         this._arrayToReturnToPool <- newArray
-
-        if not (isNull toReturn) then
-            ArrayPool<char>.Shared.Return(toReturn)
+        previous

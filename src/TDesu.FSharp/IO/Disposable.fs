@@ -1,6 +1,7 @@
 namespace TDesu.FSharp.IO
 
 open System
+open System.Runtime.ExceptionServices
 open TDesu.FSharp.Operators
 
 /// <summary>
@@ -63,7 +64,7 @@ module Disposable =
 
                     match errors with
                     | [] -> ()
-                    | [ single ] -> raise single
+                    | [ single ] -> ExceptionDispatchInfo.Capture(single).Throw()
                     | _ -> aggregate (List.rev errors)
         }
 
@@ -172,7 +173,7 @@ module Disposable =
 
                 match errors with
                 | [] -> ()
-                | [ single ] -> raise single
+                | [ single ] -> ExceptionDispatchInfo.Capture(single).Throw()
                 | _ -> aggregate (List.rev errors)
 
     /// Creates a new deferred cleanup stack.

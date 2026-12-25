@@ -123,7 +123,9 @@ module Bytes =
     /// <param name="b">The second byte array.</param>
     /// <param name="bOff">The offset into the second array.</param>
     /// <param name="len">The number of bytes to compare.</param>
+    /// <exception cref="System.ArgumentOutOfRangeException">When <paramref name="len"/> is negative.</exception>
     let regionEquals (a: byte[]) (aOff: int) (b: byte[]) (bOff: int) (len: int) =
+        Guard.notNegative (nameof len) len
         let mutable i = 0
         let mutable equal = true
 
@@ -158,6 +160,15 @@ module Bytes =
             ReadOnlySpan<byte>(b)
         )
 
+/// <summary>
+/// Scoped use of <see cref="System.Buffers.ArrayPool{T}.Shared"/> buffers.
+/// </summary>
+/// <remarks>
+/// The scoped functions return the buffer as soon as <c>f</c> returns. An <c>f</c> that returns a task returns it
+/// at its first incomplete await, so the buffer goes back to the pool while the I/O still uses it and another
+/// renter can overwrite it. For asynchronous work rent with <c>ArrayPool.rentBytes</c> and return the buffer
+/// yourself, in a <c>finally</c> inside the task.
+/// </remarks>
 [<RequireQualifiedAccess>]
 module ArrayPool =
 

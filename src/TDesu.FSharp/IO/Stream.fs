@@ -34,7 +34,8 @@ module Stream =
     /// <remarks>
     /// <para>
     /// Rents a buffer of at least 81920 bytes from <see cref="System.Buffers.ArrayPool{T}.Shared"/> —
-    /// the pool may return a larger array — always returned in a <c>finally</c>, including when
+    /// the pool may return a larger array — always returned in a <c>finally</c>, cleared, so that bodies
+    /// holding tokens do not stay in the shared pool, including when
     /// <paramref name="cancellationToken"/> cancels the copy or either stream throws. Each read is
     /// windowed to at most <c>maxBytes - written + 1</c> bytes regardless of the rented array's actual
     /// length, so a small <paramref name="maxBytes"/> cannot drain a large chunk from
@@ -115,7 +116,7 @@ module Stream =
                     else
                         Ok written
             finally
-                System.Buffers.ArrayPool<byte>.Shared.Return(buffer)
+                System.Buffers.ArrayPool<byte>.Shared.Return(buffer, true)
         }
 
     /// <summary>
