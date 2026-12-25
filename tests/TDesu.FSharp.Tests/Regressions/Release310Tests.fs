@@ -211,6 +211,23 @@ type LinkedCancellationTests() =
         )
 
     [<Test>]
+    member _.``a parent canceled before the deadline is not reported as a timeout``() =
+        use parent = new CancellationTokenSource()
+
+        // Unwinding outlasts the deadline.
+        let work (ct: CancellationToken) : Task<int> =
+            task {
+                parent.Cancel()
+                do! Task.Delay 600
+                ct.ThrowIfCancellationRequested()
+                return 1
+            }
+
+        %Assert.CatchAsync<OperationCanceledException>(fun () ->
+            Timeout.afterLinked (TimeSpan.FromMilliseconds 200.) parent.Token work :> Task
+        )
+
+    [<Test>]
     member _.``PostAsync cancelled by its caller carries the caller's token``() =
         let release = TaskCompletionSource()
         use cts = new CancellationTokenSource()

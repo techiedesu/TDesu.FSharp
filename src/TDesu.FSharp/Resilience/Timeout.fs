@@ -44,12 +44,17 @@ module Timeout =
     /// cooperatively — see <see cref="after"/> for what that means.
     /// </summary>
     /// <remarks>
-    /// A cancellation is reported as <see cref="TimeoutException"/> when the deadline has passed and either
-    /// <paramref name="parentCt"/> is not canceled or the exception carries the very token
-    /// <paramref name="work"/> was given (so that <paramref name="work"/> canceling the parent in reaction to
-    /// the deadline does not hide it). Work usually observes the deadline through a token linked to the one it
-    /// was given, so the exception's token alone cannot tell; the price is that an unrelated cancellation
-    /// raised after the deadline has passed is reported as a timeout too.
+    /// <para>
+    /// What happened first decides. A cancellation is reported as <see cref="TimeoutException"/> when the
+    /// deadline passed before <paramref name="parentCt"/> was canceled, if it was at all. If the parent was
+    /// canceled first, its cancellation propagates, even when the deadline passes while
+    /// <paramref name="work"/> is still unwinding.
+    /// </para>
+    /// <para>
+    /// Work usually observes the deadline through a token linked to the one it was given, so the exception's
+    /// token cannot tell what caused it; the price is that an unrelated cancellation raised after the deadline
+    /// has passed is reported as a timeout too.
+    /// </para>
     /// </remarks>
     /// <exception cref="System.TimeoutException">When <paramref name="work"/>'s task ends with a cancellation after the deadline has passed, as above.</exception>
     /// <param name="duration">Maximum time allowed before the operation is cancelled.</param>
@@ -63,11 +68,15 @@ module Timeout =
         task {
             use cts = new CancellationTokenSource(duration)
             use linked = CancellationTokenSource.CreateLinkedTokenSource(parentCt, cts.Token)
+            let parentFirst = ref false
+
+            // Registered after the linked source, so it runs before the cancellation reaches `work`.
+            use _parent =
+                parentCt.Register(fun () -> Volatile.Write(&parentFirst.contents, not cts.IsCancellationRequested))
 
             try
                 return! work linked.Token
             with :? OperationCanceledException as oce when
-                cts.IsCancellationRequested
-                && (oce.CancellationToken = linked.Token || not parentCt.IsCancellationRequested) ->
+                cts.IsCancellationRequested && not (Volatile.Read &parentFirst.contents) ->
                 return exceeded duration oce
         }
