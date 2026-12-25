@@ -48,22 +48,14 @@ module Union =
             if FSharpType.IsUnion(t, flags) then
                 let names = FSharpType.GetUnionCases(t, flags) |> Array.map (fun c -> c.Name)
 
-                // Trimming can remove the Tag property's metadata, which only FSharp.Core's reader survives.
-                let tagProperty =
-                    if t.IsValueType then
-                        t.GetProperty("Tag", BindingFlags.Instance ||| flags)
-                    else
-                        null
-
                 let tagReader: 'T -> int =
-                    match tagProperty with
-                    | null ->
+                    if t.IsValueType then
+                        let param = Expression.Parameter(t, "value")
+                        let tag = Expression.Property(param, "Tag")
+                        Expression.Lambda<Func<'T, int>>(tag, param).Compile().Invoke
+                    else
                         let boxedReader = FSharpValue.PreComputeUnionTagReader(t, flags)
                         fun value -> boxedReader (box value)
-                    | property ->
-                        let param = Expression.Parameter(t, "value")
-                        let tag = Expression.Property(param, property)
-                        Expression.Lambda<Func<'T, int>>(tag, param).Compile().Invoke
 
                 Ok(names, tagReader)
             else
