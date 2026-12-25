@@ -312,7 +312,7 @@ module ResizeArray =
         Guard.notNull "ra" ra
         let sorted = ra |> Seq.sortBy projection |> Seq.toArray
         ra.Clear()
-        ra.AddRange(sorted)
+        ra.AddRange(sorted :> seq<'T>)
         ra
 
     /// Removes all elements matching the predicate. Returns the ResizeArray.

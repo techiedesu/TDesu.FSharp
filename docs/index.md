@@ -46,7 +46,7 @@ let result = taskResult {
 | `TDesu.FSharp.Collections` | Dictionary, ResizeArray, Seq, List, Stack extensions |
 | `TDesu.FSharp.Concurrency` | AtomicInt/Int64, BoundedDict, BoundedQueue, Signal, PeriodicTimer, ChannelWorker, SingleFlight, SlidingWindowLimiter |
 | `TDesu.FSharp.Resilience` | Retry, CircuitBreaker, Timeout, Memoize, Saga |
-| `TDesu.FSharp.IO` | Env, File (delete, writeAtomic), Directory, Disposable, TemporaryFileStream, Stream (copyUpTo, readUpTo) |
+| `TDesu.FSharp.IO` | Env, File (delete; writeAtomic on net10.0 only), Directory, Disposable, TemporaryFileStream, Stream (copyUpTo, readUpTo) |
 | `TDesu.FSharp.Buffers` | Bytes (xor, concat, constantTimeEquals), ArrayPool, ValueStringBuilder |
 | `TDesu.FSharp.Hashing` | ContentHash (SHA256/SHA1/MD5), Hash.combine, CollectionComparer |
 | `TDesu.FSharp.ActivePatterns` | Parse.Int/Double/Guid/Bool, String patterns, comparison patterns (Eq/Lt/Gt/Between) |

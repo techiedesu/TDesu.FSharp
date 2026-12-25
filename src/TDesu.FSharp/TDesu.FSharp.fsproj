@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFramework>netstandard2.1</TargetFramework>
+        <!-- Directory.Build.props sets the singular property, which would otherwise win. -->
+        <TargetFramework />
+        <TargetFrameworks>netstandard2.1;net10.0</TargetFrameworks>
         <RootNamespace>TDesu.FSharp</RootNamespace>
         <Authors>TDesu</Authors>
         <Description>Generic F# utility library: operators, type extensions, computation expressions, string helpers, task/result combinators.</Description>

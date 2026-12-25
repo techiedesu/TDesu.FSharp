@@ -30,15 +30,7 @@ module File =
     /// <param name="path">The file path to check.</param>
     let inline notExists path = File.Exists(path) |> not
 
-    // File.Move(source, destination, overwrite) is newer than netstandard2.1, and File.Replace is not a
-    // substitute: it needs an existing destination and can leave it missing when interrupted on Windows.
-    let private moveOverwrite =
-        lazy
-            (match typeof<System.IO.File>.GetMethod("Move", [| typeof<string>; typeof<string>; typeof<bool> |]) with
-             | null -> raise (PlatformNotSupportedException "This runtime has no File.Move with overwrite.")
-             | move ->
-                 Delegate.CreateDelegate(typeof<Action<string, string, bool>>, move) :?> Action<string, string, bool>)
-
+#if NET10_0_OR_GREATER
     let private temporaryFor (path: string) =
         let id = Guid.NewGuid()
         path + ".tmp." + id.ToString("N")
@@ -52,43 +44,66 @@ module File =
 
     /// <summary>
     /// Creates a new file for writing with no sharing, failing if anything already exists at
-    /// <paramref name="path"/>. The default <c>openTemporary</c> argument of <see cref="writeAtomic"/>.
+    /// <paramref name="path"/>. The usual <c>openTemporary</c> argument of <see cref="writeAtomic"/>.
+    /// The file gets the platform's default permissions.
     /// </summary>
-    /// <remarks>
-    /// The file gets the platform's default permissions. To restrict them on Unix, pass your own function that
-    /// opens with <c>FileStreamOptions.UnixCreateMode</c> (.NET 7+, which this library's
-    /// <c>netstandard2.1</c> target cannot reach).
-    /// </remarks>
+    /// <remarks>.NET 10 build only.</remarks>
     /// <param name="path">The file to create.</param>
     let createNew (path: string) =
         new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)
 
     /// <summary>
-    /// Replaces <paramref name="path"/> with <paramref name="content"/> so that a reader, or a process restarted
-    /// after a crash, sees either the old file or the complete new one. The bytes are written to
-    /// <c>path + ".tmp.&lt;guid&gt;"</c>, flushed to disk and moved over <paramref name="path"/>; on failure the
+    /// <see cref="createNew"/> with the Unix permissions set at creation, so the file never exists with wider
+    /// ones. The process umask can only remove bits from <paramref name="unixMode"/>. Windows ignores it: the
+    /// file inherits its directory's ACL.
+    /// </summary>
+    /// <remarks>.NET 10 build only.</remarks>
+    /// <example>
+    /// <code>
+    /// let ownerOnly = File.createNewWith (UnixFileMode.UserRead ||| UnixFileMode.UserWrite)
+    /// File.writeAtomic ownerOnly path bytes
+    /// </code>
+    /// </example>
+    /// <param name="unixMode">Permissions of the new file on Unix.</param>
+    /// <param name="path">The file to create.</param>
+    let createNewWith (unixMode: UnixFileMode) (path: string) =
+        let options =
+            FileStreamOptions(Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None)
+
+        if not (OperatingSystem.IsWindows()) then
+            options.UnixCreateMode <- Nullable unixMode
+
+        new FileStream(path, options)
+
+    /// <summary>
+    /// Replaces <paramref name="path"/> with <paramref name="content"/>: the bytes are written to
+    /// <c>path + ".tmp.&lt;guid&gt;"</c>, flushed to disk and renamed over <paramref name="path"/>. On failure the
     /// temporary file is deleted and the original exception propagates.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The parent directory must exist. The new file carries the permissions <paramref name="openTemporary"/>
-    /// gave it, not those of the file it replaces. A process that dies mid-write leaves its temporary file
-    /// behind. .NET cannot flush the directory, so a power loss may still bring back the old file.
+    /// .NET 10 build only: <c>netstandard2.1</c> has no atomic overwriting rename.
+    /// </para>
+    /// <para>
+    /// A reader sees the old file or the complete new one, never a missing or partial file. The content is
+    /// flushed before the rename, but the directory is not (.NET cannot), so after a power loss the old file
+    /// may come back, or a file that did not exist before may still be absent. A killed process leaves the old
+    /// or the new file, and possibly its temporary file, which nothing sweeps.
+    /// </para>
+    /// <para>
+    /// The result is the temporary file: it has the permissions <paramref name="openTemporary"/> gave it, and
+    /// the ACL, attributes and owner of the replaced file are not carried over. A symbolic link at
+    /// <paramref name="path"/> is replaced, not followed. The parent directory must exist. On Windows the
+    /// rename fails with <see cref="System.UnauthorizedAccessException"/> while another handle has the
+    /// destination open (even with delete sharing, if it is opened at that moment) or the file is read-only;
+    /// the old file then stays.
     /// </para>
     /// </remarks>
     /// <example>
     /// <code>
     /// File.writeAtomic File.createNew path bytes
-    ///
-    /// // owner-only on Unix, from a .NET 7+ application
-    /// let ownerOnly (temporary: string) =
-    ///     let options = FileStreamOptions(Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None)
-    ///     if not (OperatingSystem.IsWindows()) then
-    ///         options.UnixCreateMode &lt;- UnixFileMode.UserRead ||| UnixFileMode.UserWrite
-    ///     new FileStream(temporary, options)
     /// </code>
     /// </example>
-    /// <exception cref="System.PlatformNotSupportedException">The runtime has no overwriting move (before .NET Core 3.0).</exception>
     /// <param name="openTemporary">Creates the temporary file at the given path; it must fail if the path exists.</param>
     /// <param name="path">The file to create or replace.</param>
     /// <param name="content">The complete new content.</param>
@@ -99,7 +114,6 @@ module File =
         if isNull content then
             nullArg (nameof content)
 
-        let move = moveOverwrite.Force()
         let temporary = temporaryFor path
         // Outside the try: if creation fails, whatever is at that path is not ours to delete.
         let stream = openTemporary temporary
@@ -111,7 +125,7 @@ module File =
                 stream.Write(content, 0, content.Length)
                 stream.Flush true
 
-            move.Invoke(temporary, path, true)
+            System.IO.File.Move(temporary, path, true)
             committed <- true
         finally
             if not committed then
@@ -136,7 +150,6 @@ module File =
 
         task {
             cancellationToken.ThrowIfCancellationRequested()
-            let move = moveOverwrite.Force()
             let temporary = temporaryFor path
             let stream = openTemporary temporary
             let mutable committed = false
@@ -151,12 +164,13 @@ module File =
                     }
 
                 cancellationToken.ThrowIfCancellationRequested()
-                move.Invoke(temporary, path, true)
+                System.IO.File.Move(temporary, path, true)
                 committed <- true
             finally
                 if not committed then
                     discard temporary
         }
+#endif
 
 module Directory =
     /// Returns true if the directory does not exist at the given path.

@@ -20,7 +20,7 @@ dotnet add package TDesu.FSharp
 | `TDesu.FSharp.Collections` | `Dictionary.tryGetValue`, `ResizeArray.*`, `Seq.tryMax/tryMin/tryAverage`, `Stack.*` |
 | `TDesu.FSharp.Concurrency` | `AtomicInt64`, `BoundedDict`, `BoundedQueue`, `Signal`, `PeriodicTimer`, `ChannelWorker`, `SlidingWindowLimiter` |
 | `TDesu.FSharp.Resilience` | `Retry.withBackoff`, `CircuitBreaker`, `Timeout.afterLinked`, `Memoize.withTtlAsync`, `Saga.run` |
-| `TDesu.FSharp.IO` | `Env.getVar/requireVar`, `Disposable.deferStack`, `TemporaryFileStream`, `File.writeAtomic`, `File/Directory` helpers |
+| `TDesu.FSharp.IO` | `Env.getVar/requireVar`, `Disposable.deferStack`, `TemporaryFileStream`, `File.writeAtomic` (net10.0 only), `File/Directory` helpers |
 | `TDesu.FSharp.Buffers` | `Bytes.xor/concat/constantTimeEquals`, `ArrayPool.useBytes` |
 | `TDesu.FSharp.Hashing` | `ContentHash.sha256Hex/md5Hex/sha1Hex`, `Hash.combine2/3/4` |
 | `TDesu.FSharp.ActivePatterns` | `Parse.Int/Double/Guid/Bool`, `String.NullOrWhiteSpace/Empty` |

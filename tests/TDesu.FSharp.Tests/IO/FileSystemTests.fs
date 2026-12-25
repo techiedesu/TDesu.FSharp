@@ -97,6 +97,77 @@ type FileWriteAtomicTests() =
         )
 
     [<Test>]
+    member _.``a reader never finds the destination missing or partial while it is replaced``() =
+        withDirectory (fun dir ->
+            let path = System.IO.Path.Combine(dir, "state")
+            let content = Array.create 4096 1uy
+            File.writeAtomic File.createNew path content
+            let mutable stop = false
+            let mutable missing = 0
+            let mutable partial = 0
+            let mutable replaced = 0
+            use started = new ManualResetEventSlim()
+
+            let reader =
+                Thread(fun () ->
+                    while not (Volatile.Read &stop) do
+                        try
+                            use stream =
+                                new FileStream(
+                                    path,
+                                    FileMode.Open,
+                                    FileAccess.Read,
+                                    FileShare.ReadWrite ||| FileShare.Delete
+                                )
+
+                            if stream.Length <> int64 content.Length then
+                                partial <- partial + 1
+                        with
+                        | :? FileNotFoundException -> missing <- missing + 1
+                        // Windows may refuse an open that collides with the rename; the file is still there.
+                        | :? UnauthorizedAccessException
+                        | :? IOException -> ()
+
+                        started.Set()
+                )
+
+            reader.Start()
+            started.Wait()
+
+            try
+                for _ in 1..300 do
+                    try
+                        File.writeAtomic File.createNew path content
+                        replaced <- replaced + 1
+                    with :? UnauthorizedAccessException ->
+                        // Windows refuses the rename while the reader holds the file.
+                        ()
+            finally
+                Volatile.Write(&stop, true)
+                reader.Join()
+
+            equals missing 0
+            equals partial 0
+            isTrue (replaced > 0)
+            equals (files dir) [| "state" |]
+        )
+
+    [<Test>]
+    member _.``the replaced file has the permissions of the new one, not of the old``() =
+        if OperatingSystem.IsWindows() then
+            Assert.Ignore "Unix permissions"
+        else
+            withDirectory (fun dir ->
+                let path = System.IO.Path.Combine(dir, "state")
+                let ownerOnly = UnixFileMode.UserRead ||| UnixFileMode.UserWrite
+                File.writeAtomic (File.createNewWith (ownerOnly ||| UnixFileMode.OtherRead)) path [| 1uy |]
+
+                File.writeAtomic (File.createNewWith ownerOnly) path [| 2uy |]
+
+                equals (System.IO.File.GetUnixFileMode path) ownerOnly
+            )
+
+    [<Test>]
     member _.``a temporary path that already exists is not deleted``() =
         withDirectory (fun dir ->
             let foreign = System.IO.Path.Combine(dir, "foreign")

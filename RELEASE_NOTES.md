@@ -1,9 +1,11 @@
 ## Unreleased
 
 ### Added
-- `File.writeAtomic` / `File.writeAtomicAsync`: replace a file through a flushed temporary file and an
-  overwriting move; a failure or cancellation deletes the temporary file and keeps the original exception.
-  `File.createNew` is the default opener; pass your own to set permissions.
+- The package now carries a `net10.0` build beside `netstandard2.1`, with the same dependency floors.
+- `File.writeAtomic`, `File.writeAtomicAsync`, `File.createNew`, `File.createNewWith` (`net10.0` build only):
+  replace a file through a flushed temporary file and an overwriting rename. `netstandard2.1` has no
+  atomic primitive for that (`File.Replace` leaves the destination missing to concurrent readers on
+  Windows), so these functions do not exist there.
 - `Stream.readUpTo`: read a stream into an array, or `Error` once it holds more than the given bytes.
 - `Disposable.DeferStack.Dismiss`: forget the registered cleanups once ownership has moved on, so a
   `DeferStack` can roll back a half-built object, including in `task { }`, where `reraise` is unavailable.

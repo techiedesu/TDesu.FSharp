@@ -17,6 +17,8 @@ dotnet add package TDesu.FSharp
 
 Published versions 3.0.0 and 3.0.1 supply a `netstandard2.1` asset and declare `FSharp.Core >= 10.0.103` and `System.Threading.Channels >= 10.0.11`. Channels backs the public `ChannelWorker` helpers. A compatible target framework can satisfy a declared dependency from its shared framework; the package metadata still includes that dependency.
 
+From the next release the package also has a `net10.0` asset, which needs only `FSharp.Core` (Channels is part of the framework). `File.writeAtomic` and its companions exist only there.
+
 ## Modules
 
 ### Operators
@@ -461,10 +463,11 @@ cleanup.AddDisposable(connection)
 cleanup.Add(fun () -> log.Info("done"))
 // cleanup.Dismiss() as the last step of a successful setup keeps everything registered so far alive
 
-// Crash-safe replace: temporary file, flush to disk, move over; a failure deletes the temporary file.
-// File.createNew uses default permissions; pass your own opener to restrict them
+// Atomic replace (net10.0 build only): temporary file, flush to disk, rename over. Readers see the old or
+// the new file. The directory is not flushed, so a power loss may bring the old one back.
 File.writeAtomic File.createNew "state.json" bytes
-do! File.writeAtomicAsync File.createNew "state.json" (ReadOnlyMemory bytes) ct
+let ownerOnly = File.createNewWith (UnixFileMode.UserRead ||| UnixFileMode.UserWrite)
+do! File.writeAtomicAsync ownerOnly "state.json" (ReadOnlyMemory bytes) ct
 
 // Temporary file that auto-deletes
 use tfs = new TemporaryFileStream()
