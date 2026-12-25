@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
+        <!-- net10.0 loads the library's net10.0 asset; net9.0 loads its netstandard2.1 asset. -->
+        <TargetFramework />
+        <TargetFrameworks>net10.0;net9.0</TargetFrameworks>
         <IsTestProject>true</IsTestProject>
         <IsPackable>false</IsPackable>
         <RootNamespace>TDesu.FSharp.Tests</RootNamespace>

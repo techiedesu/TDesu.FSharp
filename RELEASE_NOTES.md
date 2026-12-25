@@ -9,7 +9,7 @@
 - `Stream.readUpTo`: read a stream into an array, or `Error` once it holds more than the given bytes.
 - `Disposable.DeferStack.Dismiss`: forget the registered cleanups once ownership has moved on, so a
   `DeferStack` can roll back a half-built object, including in `task { }`, where `reraise` is unavailable.
-- `String.tryUtf8ByteCount`: the UTF-8 size of a string, or `ValueNone` for null or an unpaired surrogate,
+- `String.tryUtf8ByteCountV`: the UTF-8 size of a string, or `ValueNone` for null or an unpaired surrogate,
   without the exception a strict encoder throws.
 
 ## 3.0.1

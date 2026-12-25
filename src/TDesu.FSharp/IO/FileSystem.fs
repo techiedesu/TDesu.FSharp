@@ -31,9 +31,36 @@ module File =
     let inline notExists path = File.Exists(path) |> not
 
 #if NET10_0_OR_GREATER
+    // The longest file name everywhere: 255 bytes on Unix file systems, which is never more UTF-16 units than
+    // Windows allows.
+    let private maxNameBytes = 255
+
+    let private suffixLength = ".tmp.".Length + 12
+
+    // "<name>.tmp.<12 hex digits>" beside the target, with the name shortened when that would be too long.
     let private temporaryFor (path: string) =
+        if String.IsNullOrWhiteSpace path then
+            if isNull path then
+                nullArg (nameof path)
+
+            invalidArg (nameof path) "The path is empty or whitespace."
+
+        let name = System.IO.Path.GetFileName path
+        let mutable kept = name.Length
+
+        while Text.Encoding.UTF8.GetByteCount(name.AsSpan(0, kept)) > maxNameBytes - suffixLength do
+            kept <- kept - 1
+
+        if kept > 0 && Char.IsHighSurrogate name[kept - 1] then
+            kept <- kept - 1
+
         let id = Guid.NewGuid()
-        path + ".tmp." + id.ToString("N")
+
+        String.Concat(
+            path.AsSpan(0, path.Length - name.Length + kept),
+            ".tmp.".AsSpan(),
+            id.ToString("N").AsSpan(0, 12)
+        )
 
     // Runs while another exception is propagating, which a failed delete must not replace.
     let private discard (temporary: string) =
@@ -77,7 +104,8 @@ module File =
 
     /// <summary>
     /// Replaces <paramref name="path"/> with <paramref name="content"/>: the bytes are written to
-    /// <c>path + ".tmp.&lt;guid&gt;"</c>, flushed to disk and renamed over <paramref name="path"/>. On failure the
+    /// <c>&lt;path&gt;.tmp.&lt;12 hex digits&gt;</c> (a long file name is shortened there so that the result stays
+    /// legal), flushed to disk and renamed over <paramref name="path"/>. On failure the
     /// temporary file is deleted and the original exception propagates.
     /// </summary>
     /// <remarks>
@@ -104,13 +132,11 @@ module File =
     /// File.writeAtomic File.createNew path bytes
     /// </code>
     /// </example>
+    /// <exception cref="System.ArgumentException">When <paramref name="path"/> is null, empty or whitespace.</exception>
     /// <param name="openTemporary">Creates the temporary file at the given path; it must fail if the path exists.</param>
     /// <param name="path">The file to create or replace.</param>
     /// <param name="content">The complete new content.</param>
     let writeAtomic (openTemporary: string -> FileStream) (path: string) (content: byte[]) : unit =
-        if isNull path then
-            nullArg (nameof path)
-
         if isNull content then
             nullArg (nameof content)
 
@@ -137,20 +163,18 @@ module File =
     /// </summary>
     /// <param name="openTemporary">Creates the temporary file at the given path; it must fail if the path exists.</param>
     /// <param name="path">The file to create or replace.</param>
-    /// <param name="content">The complete new content.</param>
     /// <param name="cancellationToken">Observed up to the move.</param>
+    /// <param name="content">The complete new content.</param>
     let writeAtomicAsync
         (openTemporary: string -> FileStream)
         (path: string)
-        (content: ReadOnlyMemory<byte>)
         (cancellationToken: CancellationToken)
+        (content: ReadOnlyMemory<byte>)
         : Task =
-        if isNull path then
-            nullArg (nameof path)
+        let temporary = temporaryFor path
 
         task {
             cancellationToken.ThrowIfCancellationRequested()
-            let temporary = temporaryFor path
             let stream = openTemporary temporary
             let mutable committed = false
 

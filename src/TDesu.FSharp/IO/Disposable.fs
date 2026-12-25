@@ -187,7 +187,7 @@ module Disposable =
     /// are world-readable; the name is GUID-based, so there is no predictability problem, only a
     /// confidentiality one. Not hardened here: restricting it to the owner needs
     /// <c>UnixFileMode</c>/<c>Directory.CreateDirectory(path, UnixFileMode)</c>, which this library's
-    /// single <c>netstandard2.1</c> target cannot reach without multi-targeting. Callers who put
+    /// <c>netstandard2.1</c> build cannot reach. Callers who put
     /// sensitive data under this directory on Unix should tighten its permissions themselves.
     /// </remarks>
     let tempDir () =

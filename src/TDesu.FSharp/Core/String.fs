@@ -315,14 +315,14 @@ module String =
     /// </remarks>
     /// <example>
     /// <code>
-    /// match String.tryUtf8ByteCount userInput with
+    /// match String.tryUtf8ByteCountV userInput with
     /// | ValueSome bytes when bytes &lt;= 255 -> accept userInput
     /// | _ -> reject ()
     /// </code>
     /// </example>
     /// <exception cref="System.OverflowException">When the count exceeds <see cref="System.Int32.MaxValue"/>.</exception>
     /// <param name="str">The string to measure.</param>
-    let tryUtf8ByteCount (str: string) : int voption =
+    let tryUtf8ByteCountV (str: string) : int voption =
         if isNull str then
             ValueNone
         else

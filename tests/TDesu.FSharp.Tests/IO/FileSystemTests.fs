@@ -7,6 +7,7 @@ open NUnit.Framework
 open TDesu.FSharp.Operators
 open TDesu.FSharp.IO
 
+#if NET10_0_OR_GREATER
 /// Writes half of what it is given, then fails or cancels.
 type private InterruptedStream(path: string, interrupt: unit -> unit) =
     inherit FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)
@@ -42,7 +43,7 @@ type FileWriteAtomicTests() =
             File.writeAtomic File.createNew path [| 1uy; 2uy; 3uy |]
             equals (System.IO.File.ReadAllBytes path) [| 1uy; 2uy; 3uy |]
 
-            (File.writeAtomicAsync File.createNew path (ReadOnlyMemory [| 9uy |]) CancellationToken.None)
+            (File.writeAtomicAsync File.createNew path CancellationToken.None (ReadOnlyMemory [| 9uy |]))
                 .GetAwaiter()
                 .GetResult()
 
@@ -89,7 +90,7 @@ type FileWriteAtomicTests() =
                 new InterruptedStream(temporary, fun () -> cts.Cancel()) :> FileStream
 
             %Assert.CatchAsync<OperationCanceledException>(fun () ->
-                File.writeAtomicAsync cancelling path (ReadOnlyMemory [| 1uy; 2uy |]) cts.Token
+                File.writeAtomicAsync cancelling path cts.Token (ReadOnlyMemory [| 1uy; 2uy |])
             )
 
             equals (System.IO.File.ReadAllBytes path) [| 7uy |]
@@ -167,6 +168,48 @@ type FileWriteAtomicTests() =
                 equals (System.IO.File.GetUnixFileMode path) ownerOnly
             )
 
+    [<TestCase(null)>]
+    [<TestCase("")>]
+    [<TestCase("   ")>]
+    member _.``a blank path is rejected before a temporary file is opened``(path: string) =
+        let mutable opened = false
+
+        let opener (temporary: string) =
+            opened <- true
+            File.createNew temporary
+
+        %Assert.Catch<ArgumentException>(fun () -> File.writeAtomic opener path [| 1uy |])
+
+        %Assert.Catch<ArgumentException>(fun () ->
+            File.writeAtomicAsync opener path CancellationToken.None (ReadOnlyMemory [| 1uy |])
+            |> ignore
+        )
+
+        isFalse opened
+
+    // 255 is the longest file name: UTF-16 units on Windows, UTF-8 bytes on Linux.
+    [<TestCase("a", 255)>]
+    [<TestCase("\u00E9", 127)>]
+    [<TestCase("\U0001F600", 63)>]
+    member _.``a file with the longest legal name can be replaced``(unit: string, count: int) =
+        withDirectory (fun dir ->
+            let name = String.replicate count unit
+            let path = System.IO.Path.Combine(dir, name)
+            let mutable temporaryName = ""
+
+            let opener (temporary: string) =
+                temporaryName <- System.IO.Path.GetFileName temporary
+                File.createNew temporary
+
+            File.writeAtomic opener path [| 1uy |]
+            File.writeAtomic opener path [| 2uy |]
+
+            equals (System.IO.File.ReadAllBytes path) [| 2uy |]
+            equals (files dir) [| name |]
+            isTrue (temporaryName.StartsWith(unit, StringComparison.Ordinal))
+            isTrue (temporaryName.Contains ".tmp.")
+        )
+
     [<Test>]
     member _.``a temporary path that already exists is not deleted``() =
         withDirectory (fun dir ->
@@ -178,6 +221,21 @@ type FileWriteAtomicTests() =
 
             equals (files dir) [| "foreign" |]
         )
+
+#else
+[<TestFixture>]
+type AssetTests() =
+
+    [<Test>]
+    member _.``these tests run against the netstandard2.1 asset``() =
+        let attribute =
+            typeof<TemporaryFileStream>.Assembly
+                .GetCustomAttributes(typeof<Runtime.Versioning.TargetFrameworkAttribute>, false)
+            |> Array.exactlyOne
+            :?> Runtime.Versioning.TargetFrameworkAttribute
+
+        equals attribute.FrameworkName ".NETStandard,Version=v2.1"
+#endif
 
 [<TestFixture>]
 type FileDeleteTests() =

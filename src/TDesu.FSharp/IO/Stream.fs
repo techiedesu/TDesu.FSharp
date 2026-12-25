@@ -124,8 +124,9 @@ module Stream =
     /// </summary>
     /// <remarks>
     /// Reads as <see cref="copyUpTo"/> does. A seekable source that already reports more than
-    /// <paramref name="maxBytes"/> remaining is rejected without being read; one that reports its length
-    /// correctly is read into a single array of that size. The caller keeps ownership of the source.
+    /// <paramref name="maxBytes"/> remaining is rejected without being read. A reported length only sizes the first
+    /// buffer, up to 1 MiB, which then grows with the data. A limit above the largest array (2147483591 bytes) is
+    /// lowered to it, and <c>Error</c> then reports that value. The caller keeps ownership of the source.
     /// </remarks>
     /// <exception cref="System.ArgumentNullException">When <paramref name="source"/> is null.</exception>
     /// <exception cref="System.ArgumentOutOfRangeException">When <paramref name="maxBytes"/> is negative.</exception>
@@ -142,6 +143,9 @@ module Stream =
 
         Guard.notNegative (nameof maxBytes) maxBytes
 
+        // Array.MaxLength, which netstandard2.1 does not have.
+        let maxBytes = min maxBytes 2147483591L
+
         task {
             let remaining =
                 if source.CanSeek then
@@ -156,12 +160,8 @@ module Stream =
                         BytesWritten = 0L
                     }
             else
-                // A stream's Length is a hint; past Int32 the buffer grows as data actually arrives.
-                let capacity =
-                    if remaining > 0L && remaining <= int64 Int32.MaxValue then
-                        int remaining
-                    else
-                        0
+                // Length is only the source's claim, so it never sizes a large allocation.
+                let capacity = int (max 0L (min remaining (1024L * 1024L)))
 
                 use buffer = new MemoryStream(capacity)
 

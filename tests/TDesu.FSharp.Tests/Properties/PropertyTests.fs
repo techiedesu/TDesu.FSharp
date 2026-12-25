@@ -17,7 +17,7 @@ module private PropHelpers =
 type Utf8PropertyTests() =
 
     [<Test>]
-    member _.``tryUtf8ByteCount agrees with the strict encoder on any UTF-16``() =
+    member _.``tryUtf8ByteCountV agrees with the strict encoder on any UTF-16``() =
         let strict = System.Text.UTF8Encoding(false, true)
 
         check (fun (chars: char[]) ->
@@ -29,7 +29,7 @@ type Utf8PropertyTests() =
                 with :? ArgumentException ->
                     ValueNone
 
-            TDesu.FSharp.String.tryUtf8ByteCount text = expected
+            TDesu.FSharp.String.tryUtf8ByteCountV text = expected
         )
 
 [<TestFixture>]

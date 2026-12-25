@@ -19,6 +19,12 @@ type private ForwardOnlyStream(payload: byte[]) =
     override _.ReadAsync(buffer: Memory<byte>, ct: CancellationToken) =
         base.ReadAsync(buffer.Slice(0, min buffer.Length 4096), ct)
 
+/// A source whose Length is far from the number of bytes it delivers.
+type private MisreportingStream(payload: byte[], length: int64) =
+    inherit MemoryStream(payload)
+
+    override _.Length = length
+
 /// A disposable that records how many times it was disposed, and optionally throws.
 type private Spy(name: string, throwOnDispose: bool) =
     let mutable count = 0
@@ -336,6 +342,25 @@ type StreamCopyUpToTests() =
         %Assert.CatchAsync<OperationCanceledException>(fun () ->
             Stream.readUpTo 10L (CancellationToken true) pending :> Task
         )
+
+    [<Test>]
+    member _.``readUpTo does not allocate what an overstated Length claims``() =
+        use source = new MisreportingStream([| 1uy; 2uy |], 1_000_000_000L)
+        let before = GC.GetAllocatedBytesForCurrentThread()
+
+        let result =
+            Stream.readUpTo Int64.MaxValue CancellationToken.None source |> Task.getResult
+
+        isTrue (GC.GetAllocatedBytesForCurrentThread() - before < 10_000_000L)
+        isOk [| 1uy; 2uy |] result
+
+    [<Test>]
+    member _.``readUpTo answers a source longer than an array can be with the typed error``() =
+        use source = new MisreportingStream([||], 3_000_000_000L)
+
+        match Stream.readUpTo Int64.MaxValue CancellationToken.None source |> Task.getResult with
+        | Ok _ -> Assert.Fail "expected Error"
+        | Error exceeded -> equals exceeded.MaxBytes 2147483591L
 
     [<Test>]
     member _.``a negative maxBytes is rejected instead of silently reporting Ok without reading anything``() =

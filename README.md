@@ -17,7 +17,7 @@ dotnet add package TDesu.FSharp
 
 Published versions 3.0.0 and 3.0.1 supply a `netstandard2.1` asset and declare `FSharp.Core >= 10.0.103` and `System.Threading.Channels >= 10.0.11`. Channels backs the public `ChannelWorker` helpers. A compatible target framework can satisfy a declared dependency from its shared framework; the package metadata still includes that dependency.
 
-From the next release the package also has a `net10.0` asset, which needs only `FSharp.Core` (Channels is part of the framework). `File.writeAtomic` and its companions exist only there.
+From 3.1.0 the package also has a `net10.0` asset, which needs only `FSharp.Core` (Channels is part of the framework). `File.writeAtomic` and its companions exist only there.
 
 ## Modules
 
@@ -112,7 +112,7 @@ Union.caseNames<Status> ()           // [| "Active"; "Suspended" |]
 "a,b,c"       |> String.split ","            // [|"a";"b";"c"|]
 "hello world" |> String.replace "world" "F#" // "hello F#"
 "long text"   |> String.truncate 4           // "long"
-"héllo"       |> String.tryUtf8ByteCount     // ValueSome 6; ValueNone for an unpaired surrogate
+"héllo"       |> String.tryUtf8ByteCountV     // ValueSome 6; ValueNone for an unpaired surrogate
 ["a";"b";"c"] |> String.join ", "            // "a, b, c"
 "hello"       |> String.toOption             // Some "hello"
 ""            |> String.toOption             // None
@@ -467,7 +467,7 @@ cleanup.Add(fun () -> log.Info("done"))
 // the new file. The directory is not flushed, so a power loss may bring the old one back.
 File.writeAtomic File.createNew "state.json" bytes
 let ownerOnly = File.createNewWith (UnixFileMode.UserRead ||| UnixFileMode.UserWrite)
-do! File.writeAtomicAsync ownerOnly "state.json" (ReadOnlyMemory bytes) ct
+do! File.writeAtomicAsync ownerOnly "state.json" ct (ReadOnlyMemory bytes)
 
 // Temporary file that auto-deletes
 use tfs = new TemporaryFileStream()
