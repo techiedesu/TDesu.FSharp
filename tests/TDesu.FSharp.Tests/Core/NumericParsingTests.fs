@@ -102,10 +102,15 @@ type NumericParsingTests() =
     member _.``tryParseV yields ValueNone on failure``() = equals (Int64.tryParseV "x") ValueNone
 
     [<Test>]
+    [<SetCulture("ru-RU")>]
     member _.``tryParseV agrees with tryParse across the numeric modules``() =
         equals (Int32.tryParseV "7") (ValueSome 7)
         equals (UInt32.tryParseV "7") (ValueSome 7u)
-        equals (Double.tryParseV "1.5") (ValueSome 1.5)
+        // Both follow the ambient culture, here one with a decimal comma.
+        equals (Double.tryParseV "1,5") (ValueSome 1.5)
+        equals (Double.tryParse "1,5") (Some 1.5)
+        equals (Double.tryParseV "1.5") ValueNone
+        equals (Double.tryParse "1.5") None
         equals (Boolean.tryParseV "true") (ValueSome true)
         equals (Int16.tryParseV "bad") ValueNone
         equals (Double.tryParseV "bad") ValueNone
