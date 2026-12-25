@@ -182,6 +182,95 @@ type RetryTests() =
         )
 
 [<TestFixture>]
+type RetryOnErrorTests() =
+
+    /// Answers each call with the next of `outcomes`.
+    let scripted (outcomes: Result<int, string> list) =
+        let mutable rest = outcomes
+        let mutable calls = 0
+
+        let operation (_: CancellationToken) =
+            calls <- calls + 1
+            let outcome = rest.Head
+            rest <- rest.Tail
+            Task.FromResult outcome
+
+        operation, (fun () -> calls)
+
+    let run next operation =
+        (Retry.onError next CancellationToken.None operation).GetAwaiter().GetResult()
+
+    [<Test>]
+    member _.``retries until Ok, numbering the failed attempts from zero``() =
+        let seen = ResizeArray<int * string>()
+        let operation, calls = scripted [ Error "a"; Error "b"; Ok 3 ]
+
+        let outcome =
+            run
+                (fun attempt error ->
+                    seen.Add((attempt, error))
+                    ValueSome TimeSpan.Zero
+                )
+                operation
+
+        equals outcome (Ok 3)
+        equals (calls ()) 3
+        equals (List.ofSeq seen) [ 0, "a"; 1, "b" ]
+
+    [<Test>]
+    member _.``returns the error the caller gives up on``() =
+        let operation, calls = scripted [ Error "transient"; Error "permanent"; Ok 1 ]
+
+        let outcome =
+            run
+                (fun _ error ->
+                    if error = "permanent" then
+                        ValueNone
+                    else
+                        ValueSome(TimeSpan.FromSeconds -1.)
+                )
+                operation
+
+        equals outcome (Error "permanent")
+        equals (calls ()) 2
+
+    [<Test>]
+    member _.``cancellation ends a wait longer than a timer can hold``() =
+        use cts = new CancellationTokenSource()
+        let mutable calls = 0
+
+        let running =
+            Retry.onError
+                (fun _ (_: string) -> ValueSome(TimeSpan.FromDays 365.))
+                cts.Token
+                (fun _ ->
+                    calls <- calls + 1
+                    Task.FromResult(Error "no": Result<int, string>)
+                )
+
+        cts.Cancel()
+
+        %Assert.CatchAsync<OperationCanceledException>(fun () -> running.WaitAsync(TimeSpan.FromSeconds 30.))
+        isTrue running.IsCanceled
+        equals calls 1
+
+    [<Test>]
+    member _.``an exception is not retried and not wrapped``() =
+        let mutable calls = 0
+
+        let operation (_: CancellationToken) : Task<Result<int, string>> =
+            calls <- calls + 1
+            raise (InvalidOperationException "boom")
+
+        let error =
+            Assert.ThrowsAsync<InvalidOperationException>(fun () ->
+                Retry.onError (fun _ _ -> ValueSome TimeSpan.Zero) CancellationToken.None operation :> Task
+            )
+
+        equals error.Message "boom"
+        equals calls 1
+
+[<TestFixture>]
 type TimeoutTests() =
 
     [<Test>]
